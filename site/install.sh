@@ -1,82 +1,105 @@
 #!/bin/sh
-set -e
+# Installs the neo CLI.
+#   curl -fsSL https://neo.vxero.dev/neo | sh
+#
+# Set NEO_INSTALL_DIR to install somewhere other than /usr/local/bin.
+set -eu
 
-# ──────────────────────────────────────────────
-# Vxero Neo Installer
-# Usage: curl -fsSL "http://your-nas/neo/download.php?type=install" | sh
-# ──────────────────────────────────────────────
+BASE_URL="${NEO_BASE:-https://neo.vxero.dev}"
 
-BASE_URL="https://get.vxero.dev/neo/download.php"
+fail() {
+    echo "Error: $1" >&2
+    exit 1
+}
 
-BINARY="neo"
-INSTALL_DIR="/usr/local/bin"
+# fetch <url> <file>
+fetch() {
+    if command -v curl > /dev/null 2>&1; then
+        curl -fsSL -o "$2" "$1"
+    elif command -v wget > /dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        fail "curl or wget is required"
+    fi
+}
 
-# Detect OS
-OS="$(uname -s)"
-case "$OS" in
-    Darwin)  OS="darwin" ;;
-    Linux)   OS="linux" ;;
-    MINGW*|MSYS*|CYGWIN*) OS="windows" ;;
-    *) echo "Error: unsupported OS: $OS"; exit 1 ;;
-esac
+sha256() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    elif command -v shasum > /dev/null 2>&1; then
+        shasum -a 256 "$1" | cut -d ' ' -f 1
+    else
+        fail "sha256sum or shasum is required to verify the download"
+    fi
+}
 
-# Detect architecture
-ARCH="$(uname -m)"
-case "$ARCH" in
-    x86_64|amd64) ARCH="amd64" ;;
-    arm64|aarch64) ARCH="arm64" ;;
-    i686|i386)
-        # 32-bit Git Bash on 64-bit Windows reports i686; check real arch
-        if [ "$OS" = "windows" ] && [ "$PROCESSOR_ARCHITECTURE" = "AMD64" ]; then
-            ARCH="amd64"
-        else
-            echo "Error: 32-bit systems are not supported."; exit 1
-        fi
-        ;;
-    *) echo "Error: unsupported architecture: $ARCH"; exit 1 ;;
-esac
+# Everything runs from main, called on the last line, so a download of this
+# script that is cut off half way runs nothing.
+main() {
+    # Detect OS
+    OS="$(uname -s)"
+    case "$OS" in
+        Darwin)  OS="darwin" ;;
+        Linux)   OS="linux" ;;
+        MINGW*|MSYS*|CYGWIN*) OS="windows" ;;
+        *) fail "unsupported OS: $OS" ;;
+    esac
 
-DOWNLOAD_URL="${BASE_URL}?os=${OS}&arch=${ARCH}"
+    # Detect architecture
+    ARCH="$(uname -m)"
+    case "$ARCH" in
+        x86_64|amd64) ARCH="amd64" ;;
+        arm64|aarch64) ARCH="arm64" ;;
+        i686|i386)
+            # 32-bit Git Bash on 64-bit Windows reports i686; check real arch
+            if [ "$OS" = "windows" ] && [ "${PROCESSOR_ARCHITECTURE:-}" = "AMD64" ]; then
+                ARCH="amd64"
+            else
+                fail "32-bit systems are not supported"
+            fi
+            ;;
+        *) fail "unsupported architecture: $ARCH" ;;
+    esac
 
-echo ""
-echo "  Vxero Neo Installer"
-echo "  ────────────────────"
-echo "  OS:   $OS"
-echo "  Arch: $ARCH"
-echo ""
+    BINARY="neo"
+    INSTALL_DIR="${NEO_INSTALL_DIR:-/usr/local/bin}"
+    if [ "$OS" = "windows" ]; then
+        BINARY="neo.exe"
+        INSTALL_DIR="${NEO_INSTALL_DIR:-$HOME/bin}"
+    fi
 
-# Create temp directory
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+    WORK_DIR="$(mktemp -d)"
+    trap 'rm -rf "$WORK_DIR"' EXIT
 
-# Download
-echo "  Downloading neo..."
-if command -v curl > /dev/null 2>&1; then
-    curl -fsSL -o "${TMPDIR}/${BINARY}" "$DOWNLOAD_URL"
-elif command -v wget > /dev/null 2>&1; then
-    wget -q -O "${TMPDIR}/${BINARY}" "$DOWNLOAD_URL"
-else
-    echo "Error: curl or wget required"; exit 1
-fi
+    # Look up the version once, so the binary and the checksum always match.
+    fetch "${BASE_URL}/api/neo/version.json" "$WORK_DIR/version.json" || fail "could not reach $BASE_URL"
+    VERSION="$(sed -n 's/.*"version" *: *"\([0-9A-Za-z._-]*\)".*/\1/p' "$WORK_DIR/version.json")"
+    EXPECTED="$(sed -n "s/.*\"${OS}-${ARCH}\" *: *\"sha256:\([0-9a-f]*\)\".*/\1/p" "$WORK_DIR/version.json")"
+    [ -n "$VERSION" ] || fail "could not read the latest version from $BASE_URL"
+    [ -n "$EXPECTED" ] || fail "no checksum published for ${OS}-${ARCH}, so the download can't be verified"
 
-chmod +x "${TMPDIR}/${BINARY}"
+    echo "Downloading neo v$VERSION (${OS}-${ARCH})..."
+    fetch "${BASE_URL}/api/download/${OS}/${ARCH}?version=${VERSION}" "$WORK_DIR/$BINARY" || fail "download failed"
+    ACTUAL="$(sha256 "$WORK_DIR/$BINARY")"
+    [ "$ACTUAL" = "$EXPECTED" ] || fail "checksum mismatch, nothing was installed (expected $EXPECTED, got $ACTUAL)"
+    chmod 755 "$WORK_DIR/$BINARY"
 
-# Install
-if [ "$OS" = "windows" ]; then
-    INSTALL_DIR="$HOME/bin"
-    mkdir -p "$INSTALL_DIR"
-    mv "${TMPDIR}/${BINARY}" "${INSTALL_DIR}/${BINARY}.exe"
-    echo "  Installed to ${INSTALL_DIR}/${BINARY}.exe"
-    echo "  Add $INSTALL_DIR to your PATH if needed."
-elif [ -w "$INSTALL_DIR" ]; then
-    mv "${TMPDIR}/${BINARY}" "${INSTALL_DIR}/${BINARY}"
-    echo "  Installed to ${INSTALL_DIR}/${BINARY}"
-else
-    echo "  Installing to ${INSTALL_DIR} (requires sudo)..."
-    sudo mv "${TMPDIR}/${BINARY}" "${INSTALL_DIR}/${BINARY}"
-    echo "  Installed to ${INSTALL_DIR}/${BINARY}"
-fi
+    if mkdir -p "$INSTALL_DIR" 2> /dev/null && [ -w "$INSTALL_DIR" ]; then
+        mv "$WORK_DIR/$BINARY" "$INSTALL_DIR/$BINARY"
+    else
+        echo "Installing to $INSTALL_DIR (needs sudo)..."
+        sudo mkdir -p "$INSTALL_DIR"
+        sudo mv "$WORK_DIR/$BINARY" "$INSTALL_DIR/$BINARY"
+    fi
 
-echo ""
-echo "  Done! Run 'neo --help' to get started."
-echo ""
+    echo "Installed neo v$VERSION to $INSTALL_DIR/$BINARY"
+    case ":$PATH:" in
+        *":$INSTALL_DIR:"*) ;;
+        *) echo "Add $INSTALL_DIR to your PATH to run it as: neo" ;;
+    esac
+    echo ""
+    echo "Next, set up a server:"
+    echo "  neo init root@your-server-ip"
+}
+
+main "$@"
