@@ -28,6 +28,8 @@ esac
 exit 0`)
 	srv.Install("curl", `
 case "$*" in
+*/config/admin/listen*)
+	case "$*" in *PATCH*) cat > "$FAKE/admin"; printf '\n200' ;; *) cat "$FAKE/admin" 2>/dev/null || printf '"localhost:2019"'; printf '\n200' ;; esac ;;
 *get.docker.com*) [ -e "$FAKE/docker-host-down" ] || echo ': > "$FAKE/docker-ok"' ;;
 *) printf '{}\n200' ;;
 esac`)
@@ -35,6 +37,8 @@ esac`)
 	srv.Install("swapon", `echo /swapfile`)
 	srv.Install("usermod", `:`)
 	srv.Install("ss", `:`)
+	srv.Install("id", `echo 1000`)
+	srv.Install("nsenter", `shift 3; exec "$@"`)
 	return srv
 }
 
@@ -75,6 +79,17 @@ func TestSetupServerFreshThenAgainKeepsApps(t *testing.T) {
 	}
 	if strings.Contains(srv.Read("docker.log"), "stop ") {
 		t.Errorf("running init again stopped neo's containers:\n%s", srv.Read("docker.log"))
+	}
+}
+
+func TestSetupServerLocksExposedCaddyAdmin(t *testing.T) {
+	srv := newSetupServer(t)
+	srv.Write("admin", `"0.0.0.0:2019"`)
+	if err := setup(t, srv); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Read("admin"); got != `"localhost:2019"` {
+		t.Errorf("admin API listens on %s", got)
 	}
 }
 

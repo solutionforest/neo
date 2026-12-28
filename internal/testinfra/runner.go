@@ -381,11 +381,6 @@ func (r *Runner) stepStartCaddy() error {
 
 	// Bootstrap Caddy with an HTTP server so AddRoute has a target path.
 	// Must include admin block to keep the admin API running after /load replaces the config.
-	bootstrapConfig := `{"admin":{"listen":"0.0.0.0:2019"},"apps":{"http":{"servers":{"srv0":{"listen":[":80",":443"],"routes":[]}}}}}`
-	cmd := fmt.Sprintf(`curl -sf -X POST http://localhost:2019/load -H "Content-Type: application/json" -d '%s'`, bootstrapConfig)
-	if err := r.exec.RunQuiet(cmd); err != nil {
-		return fmt.Errorf("bootstrap caddy config: %w", err)
-	}
 	return nil
 }
 

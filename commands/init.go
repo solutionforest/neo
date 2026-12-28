@@ -458,7 +458,7 @@ func foreignContainers(names []string) []string {
 
 func ensureCaddy(caddy *remote.Caddy) error {
 	if caddy.IsRunning() {
-		return nil
+		return lockCaddyAdmin(caddy)
 	}
 	if conflict := caddy.CheckPortConflict(); conflict != "" {
 		return fmt.Errorf("port conflict: %s — please free ports 80 and 443, then run neo init again", conflict)
@@ -475,7 +475,10 @@ func ensureCaddy(caddy *remote.Caddy) error {
 	if err != nil {
 		return fmt.Errorf("start caddy: %w", err)
 	}
-	return nil
+	if err := caddy.WaitReady(20 * time.Second); err != nil {
+		return fmt.Errorf("Caddy started but is not answering: %w", err)
+	}
+	return lockCaddyAdmin(caddy)
 }
 
 // deriveServerName extracts a short name from the host string.

@@ -87,6 +87,9 @@ func TestRunScriptRejectsUnusableVariableName(t *testing.T) {
 func TestCaddyWritesPayloadOnStdin(t *testing.T) {
 	srv := sshtest.New(t)
 	srv.Install("curl", `printf '%s\n' "$*" >> "$FAKE/argv"; cat > "$FAKE/body"; printf '\n200'`)
+	srv.Install("docker", `echo 42`)
+	srv.Install("nsenter", `[ "$*" = "${*#-t 42 -n }" ] && exit 1; shift 3; exec "$@"`)
+	srv.Install("id", `echo 0`)
 	const payload = `{"password":"$2a$10$SECRETHASH'x"}`
 	if err := NewCaddy(srv.Connect("root")).adminWrite("POST", CaddyAdminURL+"/config/x", payload); err != nil {
 		t.Fatal(err)
@@ -96,5 +99,15 @@ func TestCaddyWritesPayloadOnStdin(t *testing.T) {
 	}
 	if strings.Contains(srv.Commands()+srv.Read("argv"), "SECRETHASH") {
 		t.Error("payload visible on the command line")
+	}
+}
+
+func TestCaddyAdminReportsStoppedContainer(t *testing.T) {
+	srv := sshtest.New(t)
+	srv.Install("docker", `echo 0`)
+	srv.Install("id", `echo 0`)
+	err := NewCaddy(srv.Connect("root")).adminWrite("POST", CaddyAdminURL+"/config/x", "{}")
+	if err == nil || !strings.Contains(err.Error(), "neo-caddy is not running") {
+		t.Errorf("err = %v", err)
 	}
 }

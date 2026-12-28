@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -32,6 +33,61 @@ const (
 	StreamCloseDelay = "24h"
 )
 
+// adminCurl runs curl inside Caddy's own network namespace.
+//
+// Caddy shares the Docker network with every app, so an admin API listening on
+// that network lets any app container rewrite the whole proxy. The API therefore
+// listens on Caddy's localhost only, which is reachable from the host only by
+// entering its network namespace. This also reaches servers set up before that,
+// whose API still listens on every interface.
+const adminCurl = `s=; [ "$(id -u)" = 0 ] || s=sudo; ` +
+	`p=$($s docker inspect -f '{{.State.Pid}}' ` + CaddyContainer + ` 2>/dev/null); ` +
+	`{ [ "${p:-0}" != 0 ] || { echo "` + CaddyContainer + ` is not running" >&2; false; }; } && ` +
+	`$s nsenter -t "$p" -n curl`
+
+// caddyfile is the config Caddy starts from before neo adds routes.
+const caddyfile = "{\n  admin localhost:2019\n}\n"
+
+// AdminExposed reports whether app containers can reach the admin API, which is
+// the case on servers set up by neo 0.26 or older until LockAdmin has run.
+func (c *Caddy) AdminExposed() (bool, error) {
+	body, err := c.adminRead(CaddyAdminURL + "/config/admin/listen")
+	if err != nil {
+		return false, err
+	}
+	var listen string
+	if err := json.Unmarshal([]byte(body), &listen); err != nil {
+		return false, fmt.Errorf("read Caddy admin address: %w", err)
+	}
+	// Empty means Caddy's default, localhost:2019.
+	return listen != "" && !strings.HasPrefix(listen, "localhost:") && !strings.HasPrefix(listen, "127.0.0.1:"), nil
+}
+
+// LockAdmin makes the admin API reachable from Caddy's localhost only. Routes
+// keep serving, and Caddy saves the setting, so it survives restarts.
+func (c *Caddy) LockAdmin() error {
+	exposed, err := c.AdminExposed()
+	if err != nil || !exposed {
+		return err
+	}
+	if err := c.exec.WriteFileElevated("/etc/neo/caddy/Caddyfile", []byte(caddyfile), 0644); err != nil {
+		return fmt.Errorf("write Caddyfile: %w", err)
+	}
+	return c.adminWrite("PATCH", CaddyAdminURL+"/config/admin/listen", `"localhost:2019"`)
+}
+
+// WaitReady waits for the admin API to answer after the container starts.
+func (c *Caddy) WaitReady(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		_, err := c.adminRead(CaddyAdminURL + "/config/")
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
 // adminWrite performs a mutating call against Caddy's admin API and returns
 // Caddy's own error message when it rejects the change.
 //
@@ -44,7 +100,7 @@ const (
 func (c *Caddy) adminWrite(method, url, payload string) error {
 	// Quote the URL: callers embed a route @id (derived from an app name) in the
 	// path, so an unquoted interpolation here would be a shell injection vector.
-	cmd := fmt.Sprintf(`curl -s -w '\n%%{http_code}' -X %s %s`, method, ssh.ShellQuote(url))
+	cmd := fmt.Sprintf(adminCurl+` -s -w '\n%%{http_code}' -X %s %s`, method, ssh.ShellQuote(url))
 	if payload != "" {
 		// Sent on stdin: a route can carry basic-auth hashes, which must not show
 		// up in the server's process list.
@@ -67,7 +123,7 @@ func (c *Caddy) adminWrite(method, url, payload string) error {
 // Returns ("", nil) when Caddy reports the key as absent (HTTP 200 with a
 // literal `null` body, or an empty body).
 func (c *Caddy) adminRead(url string) (string, error) {
-	out, err := c.exec.Run(fmt.Sprintf(`curl -s -w '\n%%{http_code}' %s`, ssh.ShellQuote(url)))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+` -s -w '\n%%{http_code}' %s`, ssh.ShellQuote(url)))
 	if err != nil {
 		return "", fmt.Errorf("caddy admin GET %s: %w", adminPath(url), err)
 	}
@@ -344,7 +400,6 @@ func (c *Caddy) StartContainer() error {
 
 	// Write initial Caddyfile to a persistent path that survives reboots.
 	// /tmp is cleared on boot, so we use /etc/neo/caddy/ instead.
-	caddyfile := "{\n  admin 0.0.0.0:2019\n}\n"
 	if err := c.exec.WriteFileElevated("/etc/neo/caddy/Caddyfile", []byte(caddyfile), 0644); err != nil {
 		return fmt.Errorf("write Caddyfile: %w", err)
 	}
@@ -359,7 +414,6 @@ func (c *Caddy) StartContainer() error {
 		Ports: []string{
 			"80:80",
 			"443:443",
-			"127.0.0.1:2019:2019",
 		},
 		Volumes: []string{
 			"neo-caddy-data:/data",
@@ -460,7 +514,6 @@ func (c *Caddy) RecreateWithImage(image string, envFiles []string) error {
 		Ports: []string{
 			"80:80",
 			"443:443",
-			"127.0.0.1:2019:2019",
 		},
 		EnvFiles: envFiles,
 		Volumes: []string{
@@ -559,7 +612,7 @@ func (c *Caddy) ConfigureOnDemandTLS(baseDomain, askURL string) error {
 // loadTLSAutomation fetches Caddy's current tls.automation object, or an empty
 // map if none is configured yet.
 func (c *Caddy) loadTLSAutomation() map[string]interface{} {
-	out, err := c.exec.Run(fmt.Sprintf("curl -sf %s/config/apps/tls/automation 2>/dev/null", CaddyAdminURL))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+" -sf %s/config/apps/tls/automation 2>/dev/null", CaddyAdminURL))
 	trimmed := strings.TrimSpace(out)
 	if err != nil || trimmed == "" || trimmed == "null" {
 		return map[string]interface{}{}
@@ -677,7 +730,7 @@ func (c *Caddy) ensureHTTPServer() error {
 // ensureTLSCertificates makes /config/apps/tls/certificates hold an object, so
 // load_files underneath it is writable. Assumes ensureTLSApp has already run.
 func (c *Caddy) ensureTLSCertificates() error {
-	out, err := c.exec.Run(fmt.Sprintf("curl -s %s/config/apps/tls/certificates", CaddyAdminURL))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+" -s %s/config/apps/tls/certificates", CaddyAdminURL))
 	if err == nil {
 		if body := strings.TrimSpace(out); body != "" && body != "null" {
 			return nil
@@ -696,7 +749,7 @@ func (c *Caddy) ensureTLSCertificates() error {
 // and on-demand TLS setup could not work on such a server. Checking the body
 // rather than the exit status is the fix.
 func (c *Caddy) ensureTLSApp() error {
-	out, err := c.exec.Run(fmt.Sprintf("curl -s %s/config/apps/tls", CaddyAdminURL))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+" -s %s/config/apps/tls", CaddyAdminURL))
 	if err == nil {
 		if body := strings.TrimSpace(out); body != "" && body != "null" {
 			return nil
@@ -708,7 +761,7 @@ func (c *Caddy) ensureTLSApp() error {
 // HasOnDemandTLS reports whether Caddy has guarded on-demand TLS configured for
 // the base domain's wildcard.
 func (c *Caddy) HasOnDemandTLS(baseDomain string) bool {
-	out, err := c.exec.Run(fmt.Sprintf("curl -sf %s/config/apps/tls 2>/dev/null", CaddyAdminURL))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+" -sf %s/config/apps/tls 2>/dev/null", CaddyAdminURL))
 	if err != nil || strings.TrimSpace(out) == "" {
 		return false
 	}
@@ -832,7 +885,7 @@ type LiveRoute struct {
 // actually has is the only way to tell a route that was configured from a route
 // that was accepted — a stale handler chain looks identical from the outside.
 func (c *Caddy) LiveRoutes() ([]LiveRoute, error) {
-	out, err := c.exec.Run(fmt.Sprintf("curl -sf %s/config/apps/http/servers/srv0/routes", CaddyAdminURL))
+	out, err := c.exec.Run(fmt.Sprintf(adminCurl+" -sf %s/config/apps/http/servers/srv0/routes", CaddyAdminURL))
 	if err != nil {
 		return nil, fmt.Errorf("read Caddy routes: %w", err)
 	}
@@ -910,7 +963,7 @@ func inspectHandler(data json.RawMessage) (basicAuth bool, upstreams []string) {
 
 // RemoveRoute removes a route by its ID.
 func (c *Caddy) RemoveRoute(appID string) error {
-	cmd := fmt.Sprintf("curl -sf -X DELETE %s/id/%s", CaddyAdminURL, ssh.ShellQuote(appID))
+	cmd := fmt.Sprintf(adminCurl+" -sf -X DELETE %s/id/%s", CaddyAdminURL, ssh.ShellQuote(appID))
 	return c.exec.RunQuiet(cmd)
 }
 
@@ -963,7 +1016,7 @@ func (c *Caddy) AddRedirect(fromDomain, toURL string, code int) error {
 
 // RemoveRedirect removes a redirect route for the given source domain.
 func (c *Caddy) RemoveRedirect(fromDomain string) error {
-	cmd := fmt.Sprintf("curl -sf -X DELETE %s/id/%s", CaddyAdminURL, ssh.ShellQuote(redirectRouteID(fromDomain)))
+	cmd := fmt.Sprintf(adminCurl+" -sf -X DELETE %s/id/%s", CaddyAdminURL, ssh.ShellQuote(redirectRouteID(fromDomain)))
 	return c.exec.RunQuiet(cmd)
 }
 
@@ -1398,7 +1451,7 @@ func (c *Caddy) CheckPortConflict() string {
 
 // RemoveWelcomePage removes the branded welcome page for direct IP access.
 func (c *Caddy) RemoveWelcomePage() error {
-	return c.exec.RunQuiet(fmt.Sprintf("curl -sf -X DELETE %s/id/neo-welcome 2>/dev/null || true", CaddyAdminURL))
+	return c.exec.RunQuiet(fmt.Sprintf(adminCurl+" -sf -X DELETE %s/id/neo-welcome 2>/dev/null || true", CaddyAdminURL))
 }
 
 // AddWelcomePage adds a route for direct IP access showing a branded server-ready page.
@@ -1496,6 +1549,6 @@ hr{border:none;border-top:1px solid var(--border);margin:24px 0}
 	}
 
 	// Remove old welcome route if exists, then add new
-	c.exec.RunQuiet(fmt.Sprintf("curl -sf -X DELETE %s/id/neo-welcome 2>/dev/null || true", CaddyAdminURL))
+	c.exec.RunQuiet(fmt.Sprintf(adminCurl+" -sf -X DELETE %s/id/neo-welcome 2>/dev/null || true", CaddyAdminURL))
 	return c.adminWrite("POST", CaddyAdminURL+"/config/apps/http/servers/srv0/routes", string(data))
 }
