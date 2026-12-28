@@ -22,8 +22,6 @@ var (
 )
 
 const (
-	DefaultFreeServerLimit = 1
-
 	// Container naming conventions.
 	AppContainerPrefix = "app-"
 	SvcContainerPrefix = "svc-"
@@ -97,9 +95,8 @@ type Server struct {
 
 // Config is the local CLI configuration stored at ~/.neo/config.json.
 type Config struct {
-	Current    string            `json:"current"`
-	Servers    map[string]Server `json:"servers"`
-	LicenseKey string            `json:"license_key,omitempty"`
+	Current string            `json:"current"`
+	Servers map[string]Server `json:"servers"`
 }
 
 // Dir returns the neo config directory path.

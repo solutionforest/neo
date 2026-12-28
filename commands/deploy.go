@@ -19,7 +19,6 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/config"
-	"github.com/vxero/neo/internal/license"
 	"github.com/vxero/neo/internal/remote"
 	neossh "github.com/vxero/neo/internal/ssh"
 	"github.com/vxero/neo/internal/state"
@@ -102,8 +101,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 	// Validate project directory exists
 	info, err := os.Stat(absPath)
 	if err != nil || !info.IsDir() {
-		ui.Error(fmt.Sprintf("Directory not found: %s", absPath))
-		return nil
+		return fmt.Errorf("directory not found: %s", absPath)
 	}
 
 	// Load .neo.yml for defaults (parsed early for name/port/domain/dockerfile)
@@ -115,8 +113,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 	dockerfileFromFlag := dockerfile != ""
 	dockerfile = resolveDockerfilePath(absPath, dockerfile, neoConfig)
 	if _, err := os.Stat(dockerfile); err != nil {
-		ui.Error("No Dockerfile found. Create one, set dockerfile: in .neo.yml, or use --dockerfile.")
-		return nil
+		return fmt.Errorf("no Dockerfile at %s — neo builds your app from one.\nCreate it, set dockerfile: in .neo.yml, or pass --dockerfile <path>", dockerfile)
 	}
 
 	// When environments: is defined, root-level server:/domains: are ignored.
@@ -349,12 +346,11 @@ func runDeploy(projectPath string, flags deployFlags) error {
 	if serverFlag == "" && neoConfig != nil && neoConfig.Server != "" {
 		serverFlag = neoConfig.Server
 	}
-	cfg, srv, sshExec, err := mustResolveAndConnect()
+	_, srv, sshExec, err := mustResolveAndConnect()
 	if err != nil {
 		return err
 	}
 	defer sshExec.Close()
-	licenseKey := cfg.LicenseKey
 
 	// Load state
 	st, err := state.Load(sshExec)
@@ -660,8 +656,8 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		healthy := waitForHealthy(docker, containerName, 0, 30*time.Second)
 		spin.Stop()
 		if !healthy {
-			ui.Error("Container failed health check after env update")
-			return nil
+			ui.Info(fmt.Sprintf("Debug with: neo logs %s", appName))
+			return fmt.Errorf("%s failed its health check after the env update", appName)
 		}
 
 		// Release commands run here too: an env change usually needs the
@@ -736,7 +732,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 	}
 
 	if localDocker {
-		err = deployViaLocalBuild(absPath, dockerfile, imageTag, serverPlatform, ociLabelArgs(git, deploymentID), sshExec, licenseKey)
+		err = deployViaLocalBuild(absPath, dockerfile, imageTag, serverPlatform, ociLabelArgs(git, deploymentID), sshExec)
 	} else {
 		err = deployViaRemoteBuild(absPath, dockerfile, imageTag, sshExec, docker)
 	}
@@ -888,14 +884,13 @@ func runDeploy(projectPath string, flags deployFlags) error {
 			ok := waitForHealthy(docker, nextN, port, 120*time.Second)
 			spin.Stop()
 			if !ok {
-				ui.Error(fmt.Sprintf("Replica %d failed health check — rolling back all", i+1))
 				for _, n := range nextNames {
 					docker.Remove(n)
 				}
 				if isRedeploy {
-					ui.Info(fmt.Sprintf("Previous version still running. Debug with: neo logs %s", appName))
+					ui.Info("Rolled back — the previous version is still running.")
 				}
-				return nil
+				return fmt.Errorf("replica %d failed its health check", i+1)
 			}
 		}
 		ui.Success(fmt.Sprintf("All %d replicas healthy", scale))
@@ -908,11 +903,10 @@ func runDeploy(projectPath string, flags deployFlags) error {
 				for _, n := range nextNames {
 					docker.Remove(n)
 				}
-				ui.Error(err.Error())
 				if isRedeploy {
-					ui.Info(fmt.Sprintf("Rolled back — the previous replicas are still serving. Debug with: neo logs %s", appName))
+					ui.Info("Rolled back — the previous replicas are still serving.")
 				}
-				return nil
+				return err
 			}
 		}
 
@@ -1064,9 +1058,10 @@ func runDeploy(projectPath string, flags deployFlags) error {
 			}
 			// Rollback: remove the failed new container, keep old one running
 			docker.Remove(nextName)
-			ui.Error("New container failed health check — rolled back")
-			ui.Info(fmt.Sprintf("Old version still running. Debug with: neo logs %s", appName))
-			return nil
+			if isRedeploy {
+				ui.Info("Rolled back — the previous version is still running.")
+			}
+			return fmt.Errorf("the new container failed its health check")
 		}
 		ui.Success("Health check passed")
 
@@ -1094,13 +1089,9 @@ func runDeploy(projectPath string, flags deployFlags) error {
 					}
 					docker.Remove(nextName)
 					if isRedeploy {
-						ui.Error(fmt.Sprintf("HTTP health check failed — rolled back: %s", httpErr))
-						ui.Info(fmt.Sprintf("Old version still running. Debug with: neo logs %s", appName))
-					} else {
-						ui.Error(fmt.Sprintf("HTTP health check failed: %s", httpErr))
-						ui.Info("Fix the issue and re-deploy.")
+						ui.Info("Rolled back — the previous version is still running.")
 					}
-					return nil
+					return fmt.Errorf("HTTP health check failed: %w", httpErr)
 				}
 				ui.Success(fmt.Sprintf("HTTP health OK (%s)", hOpts.Path))
 			}
@@ -1114,16 +1105,15 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		// down as well.
 		if release := neoConfig.ReleaseCommands(); len(release) > 0 {
 			if err := runReleaseCommands(docker, nextName, release); err != nil {
-				ui.Error(err.Error())
-				if recreate {
-					ui.Info("The new container is running, but release commands did not finish.")
-				} else {
+				if !recreate {
 					docker.Remove(nextName)
 					if isRedeploy {
-						ui.Info(fmt.Sprintf("Rolled back — the previous version is still serving. Debug with: neo logs %s", appName))
+						ui.Info("Rolled back — the previous version is still serving.")
 					}
-					return nil
+					return err
 				}
+				ui.Error(err.Error())
+				ui.Info("The new container is running, but release commands did not finish.")
 			}
 		}
 
@@ -1579,8 +1569,12 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// parallelUploads is the number of parallel streams used to transfer a built
+// image to the server.
+const parallelUploads = 3
+
 // deployViaLocalBuild builds the image locally and transfers it to the server.
-func deployViaLocalBuild(projectPath, dockerfile, imageTag, platform string, labels []string, sshExec *neossh.Executor, licenseKey string) error {
+func deployViaLocalBuild(projectPath, dockerfile, imageTag, platform string, labels []string, sshExec *neossh.Executor) error {
 	ui.Info(fmt.Sprintf("Docker detected locally — building on this machine (%s)", platform))
 
 	if err := buildImageLocally(projectPath, dockerfile, imageTag, platform, labels); err != nil {
@@ -1593,8 +1587,7 @@ func deployViaLocalBuild(projectPath, dockerfile, imageTag, platform string, lab
 	}
 	defer os.Remove(tmpFile)
 
-	numStreams := license.MaxParallelUploads
-	if err := transferImageParallel(tmpFile, fileSize, sshExec, numStreams); err != nil {
+	if err := transferImageParallel(tmpFile, fileSize, sshExec, parallelUploads); err != nil {
 		// Parallel upload failed (e.g. remote /tmp too small for all chunks).
 		// Fall back to streaming the image directly into docker load — no remote temp files needed.
 		ui.Info(fmt.Sprintf("Parallel upload failed (%s) — falling back to single-stream transfer", err))
@@ -1619,13 +1612,16 @@ func deployViaRemoteBuild(projectPath, dockerfile, imageTag string, sshExec *neo
 	ui.Success(fmt.Sprintf("Source packaged (%.1f MB)", float64(size)/(1024*1024)))
 
 	// Upload to server
-	appDir := sanitizeName(filepath.Base(projectPath))
-	remoteBuildDir := fmt.Sprintf("/tmp/neo-build/%s", appDir)
+	remoteBuildDir, err := sshExec.MakeTempDir()
+	if err != nil {
+		return err
+	}
+	// The source can contain secrets, so remove it even when the build fails.
+	defer sshExec.RunQuiet("rm -rf " + neossh.ShellQuote(remoteBuildDir)) //nolint:errcheck
 	remoteTarPath := remoteBuildDir + "/source.tar.gz"
 
 	spin = ui.NewSpinner("Uploading to server...")
 	spin.Start()
-	sshExec.RunQuiet(fmt.Sprintf("mkdir -p %s", neossh.ShellQuote(remoteBuildDir)))
 	err = sshExec.UploadReader(tarBuf, size, remoteTarPath, 0644)
 	spin.Stop()
 	if err != nil {
@@ -1664,9 +1660,6 @@ func deployViaRemoteBuild(projectPath, dockerfile, imageTag string, sshExec *neo
 		return fmt.Errorf("remote build failed: %w", err)
 	}
 	ui.Success("Image built on server")
-
-	// Clean up build context
-	sshExec.RunQuiet(fmt.Sprintf("rm -rf %s", neossh.ShellQuote(remoteBuildDir)))
 
 	return nil
 }
@@ -1989,7 +1982,7 @@ func buildSidecarLocal(buildCtx, dockerfile, imageTag, platform string, docker *
 	spin = ui.NewSpinner("Compressing & transferring sidecar image to server...")
 	spin.Start()
 
-	saveGzCmd := exec.Command("sh", "-c", "docker save "+imageTag+" | gzip -1")
+	saveGzCmd := exec.Command("sh", "-c", "docker save "+neossh.ShellQuote(imageTag)+" | gzip -1")
 	saveGzOut, err := saveGzCmd.StdoutPipe()
 	if err != nil {
 		spin.Stop()
@@ -2093,7 +2086,7 @@ func saveImageToTempFile(imageTag string) (string, int64, error) {
 
 	spin := ui.NewSpinner("Compressing image for transfer...")
 	spin.Start()
-	cmd := exec.Command("sh", "-c", "docker save "+imageTag+" | gzip -1")
+	cmd := exec.Command("sh", "-c", "docker save "+neossh.ShellQuote(imageTag)+" | gzip -1")
 	cmd.Stdout = f
 	err = cmd.Run()
 	f.Close()
@@ -2117,12 +2110,11 @@ func saveImageToTempFile(imageTag string) (string, int64, error) {
 // equal byte-range slice of the file; the server then reassembles with `cat` and pipes
 // the result into `docker load`.
 func transferImageParallel(tmpFile string, fileSize int64, sshExec *neossh.Executor, numStreams int) error {
-
-	remoteDir := fmt.Sprintf("/tmp/neo-upload-%d", time.Now().UnixNano())
-	if err := sshExec.RunQuiet("mkdir -p " + remoteDir); err != nil {
-		return fmt.Errorf("create upload dir: %w", err)
+	remoteDir, err := sshExec.MakeTempDir()
+	if err != nil {
+		return err
 	}
-	defer sshExec.RunQuiet("rm -rf " + remoteDir)
+	defer sshExec.RunQuiet("rm -rf " + neossh.ShellQuote(remoteDir)) //nolint:errcheck
 
 	f, err := os.Open(tmpFile)
 	if err != nil {

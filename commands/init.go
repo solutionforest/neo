@@ -23,11 +23,28 @@ func newInitCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "init <user@host>",
-		Short: "Initialize a remote server for neo",
-		Long:  "Connects via SSH, installs Docker, sets up Caddy reverse proxy, and creates server state.",
-		Args:  cobra.ExactArgs(1),
+		Short: "Set up a server for neo",
+		Long: `Sets up a fresh server over SSH so you can deploy to it. In order, neo:
+
+  1. checks the server and its operating system
+  2. updates system packages and adds swap on small servers
+  3. installs Docker
+  4. starts the Caddy web proxy (HTTP, HTTPS and free SSL certificates)
+  5. saves the server to your local config
+
+It is safe to run again if a step fails: finished steps are kept, and so are any
+apps already on the server.`,
+		Example: `  neo init root@203.0.113.10
+  neo init root@203.0.113.10 --name production
+  neo init ubuntu@203.0.113.10 --key ~/.ssh/my_key`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return fmt.Errorf("tell neo which server to set up, for example:\n\n  neo init root@203.0.113.10")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runInitWithKey(args[0], name, key)
+			return runInit(args[0], name, key)
 		},
 	}
 
@@ -36,172 +53,111 @@ func newInitCmd() *cobra.Command {
 	return cmd
 }
 
-func runInit(host, name string) error {
+// runInit sets up a server. With keyPath only that SSH key is offered first and
+// no password is asked for; without it neo uses any available key, or prompts.
+func runInit(host, name, keyPath string) error {
 	ui.PrintBanner(cliVersion)
-	fmt.Println("  Initializing server...")
-	fmt.Println()
+	fmt.Printf("  Setting up %s\n", ui.Bold.Render(host))
 
 	if name == "" {
 		name = deriveServerName(host)
 	}
-
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	if _, exists := cfg.Servers[name]; exists {
-		var overwrite bool
-		huh.NewConfirm().
-			Title(fmt.Sprintf("Server %q already exists. Overwrite?", name)).
-			Value(&overwrite).
-			Run()
-		if !overwrite {
+	if existing, exists := cfg.Servers[name]; exists {
+		title := fmt.Sprintf("Server %q is already configured. Run setup again?", name)
+		if existing.Host != host {
+			title = fmt.Sprintf("The name %q is already used for %s. Point it at %s instead?", name, existing.Host, host)
+		}
+		var proceed bool
+		if err := huh.NewConfirm().Title(title).Value(&proceed).Run(); err != nil {
+			return fmt.Errorf("server %q is already configured — use --name to add this one under another name", name)
+		}
+		if !proceed {
 			return nil
 		}
 	}
 
-	// Ask for password if no SSH key auth available
+	initStep(1, "Checking the server")
+	exec, err := connectForInit(host, keyPath)
+	if err != nil {
+		return err
+	}
+	defer exec.Close()
+
+	if keyPath == "" {
+		// Deploy neo's managed key before the slower steps, so re-running init
+		// after a failure doesn't ask for the password again.
+		deployNeoKey(exec)
+	}
+	return setupServer(exec, cfg, name, host, keyPath)
+}
+
+const initSteps = 5
+
+func initStep(n int, title string) {
+	fmt.Printf("\n  %s %s\n", ui.Faint.Render(fmt.Sprintf("[%d/%d]", n, initSteps)), ui.Bold.Render(title))
+}
+
+// connectForInit opens the first SSH connection to a server and turns the ways
+// it can fail into instructions the user can act on.
+func connectForInit(host, keyPath string) (*ssh.Executor, error) {
 	exec := ssh.New(host, 22)
-	if !ssh.HasKeyAuth() {
-		var password string
-		err := huh.NewInput().
-			Title("SSH password").
-			EchoMode(huh.EchoModePassword).
-			Value(&password).
-			Run()
-		if err != nil || password == "" {
-			return fmt.Errorf("no SSH keys found and no password provided")
+	switch {
+	case keyPath != "":
+		keyData, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read SSH key %s: %w", keyPath, err)
+		}
+		exec.PrivateKey = keyData
+	case !ssh.HasKeyAuth():
+		password, err := askSSHPassword("SSH password")
+		if err != nil {
+			return nil, fmt.Errorf("no SSH key found and no password given")
 		}
 		exec.Password = password
 	}
 
-	// Connect via SSH — no spinner here because host key verification may need user input
-	fmt.Print("  Connecting via SSH...\n")
-	if err := connectWithBootRetry(exec); err != nil {
-		errStr := err.Error()
-
-		// Network-level failure (refused/timeout/unreachable) — not an auth problem.
-		// Skip the password prompt and --key hint; they cannot fix a TCP failure.
-		if isNetworkError(errStr) {
-			return networkUnreachableError(host, 22, err)
-		}
-
-		// Host key mismatch (server rebuilt, IP reused) — show actionable fix
-		if strings.Contains(errStr, "HOST KEY HAS CHANGED") {
-			ip := extractIP(host)
-			if ip == "" {
-				ip = host
-			}
-			fmt.Println()
-			return fmt.Errorf("%w\n\n  Run the fix above, then try neo init again", err)
-		}
-
-		// User rejected the host fingerprint prompt — just stop
-		if strings.Contains(errStr, "connection aborted") {
-			return fmt.Errorf("SSH connection failed: %w", err)
-		}
-
-		// Auth failure — offer password retry, then hint about --key flag
-		if ssh.HasKeyAuth() {
-			fmt.Printf("\n  %s\n\n", err)
-			var password string
-			pErr := huh.NewInput().
-				Title("SSH key auth failed — enter password").
-				EchoMode(huh.EchoModePassword).
-				Value(&password).
-				Run()
-			if pErr == nil && password != "" {
-				exec.Password = password
-				spin := ui.NewSpinner("Retrying with password...")
-				spin.Start()
-				if retryErr := exec.Connect(); retryErr != nil {
-					spin.Stop()
-					fmt.Printf("\n  Tip: if your cloud key is at a non-standard path, use:\n")
-					fmt.Printf("       neo init --key ~/.ssh/your_key %s\n\n", host)
-					return fmt.Errorf("SSH connection failed: %w", retryErr)
-				}
-				spin.Stop()
-			} else {
-				fmt.Printf("\n  Tip: if your cloud key is at a non-standard path, use:\n")
-				fmt.Printf("       neo init --key ~/.ssh/your_key %s\n\n", host)
-				return fmt.Errorf("SSH connection failed: %w", err)
-			}
-		} else {
-			// No key auth at all — only password was tried
-			fmt.Printf("\n  Tip: specify your SSH key with:\n")
-			fmt.Printf("       neo init --key ~/.ssh/your_key %s\n\n", host)
-			return fmt.Errorf("SSH connection failed: %w", err)
-		}
+	// No spinner here: verifying a new host key may need an answer from the user.
+	err := connectWithBootRetry(exec)
+	if err == nil {
+		return exec, nil
 	}
-	defer exec.Close()
 
-	// Deploy neo's managed SSH key immediately, before the heavier setup steps.
-	// If init later fails partway (e.g. a package install error), the key is
-	// already on the server, so re-running `neo init` uses key auth instead of
-	// asking for the password again — init becomes resumable.
-	deployNeoKey(exec)
+	msg := err.Error()
+	switch {
+	case isNetworkError(msg):
+		return nil, networkUnreachableError(host, 22, err)
+	case strings.Contains(msg, "HOST KEY HAS CHANGED"):
+		return nil, err // already explains the fix
+	case strings.Contains(msg, "connection aborted"), keyPath != "":
+		return nil, fmt.Errorf("SSH connection failed: %w", err)
+	}
 
-	return setupServer(exec, cfg, name, host, "")
+	keyHint := fmt.Errorf("SSH login to %s failed: %w\n\n  If your key is not in ~/.ssh, pass it with:\n    neo init %s --key /path/to/key", host, err, host)
+	if exec.Password != "" {
+		return nil, keyHint
+	}
+	password, pErr := askSSHPassword("None of your SSH keys were accepted — enter the password")
+	if pErr != nil {
+		return nil, keyHint
+	}
+	exec.Password = password
+	if err := exec.Connect(); err != nil {
+		return nil, fmt.Errorf("SSH login to %s failed: %w\n\n  If your key is not in ~/.ssh, pass it with:\n    neo init %s --key /path/to/key", host, err, host)
+	}
+	return exec, nil
 }
 
-// runInitWithKey is like runInit but uses a specific SSH key file (no password prompt).
-// If keyPath is empty it falls back to runInit.
-func runInitWithKey(host, name, keyPath string) error {
-	if keyPath == "" {
-		return runInit(host, name)
+func askSSHPassword(title string) (string, error) {
+	var password string
+	err := huh.NewInput().Title(title).EchoMode(huh.EchoModePassword).Value(&password).Run()
+	if err == nil && password == "" {
+		err = fmt.Errorf("no password given")
 	}
-
-	ui.PrintBanner(cliVersion)
-	fmt.Println("  Initializing server...")
-	fmt.Println()
-
-	if name == "" {
-		name = deriveServerName(host)
-	}
-
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if _, exists := cfg.Servers[name]; exists {
-		var overwrite bool
-		huh.NewConfirm().
-			Title(fmt.Sprintf("Server %q already exists. Overwrite?", name)).
-			Value(&overwrite).
-			Run()
-		if !overwrite {
-			return nil
-		}
-	}
-
-	// Load key from disk
-	keyData, err := os.ReadFile(keyPath)
-	if err != nil {
-		return fmt.Errorf("cannot read SSH key %s: %w", keyPath, err)
-	}
-
-	exec := ssh.New(host, 22)
-	exec.PrivateKey = keyData
-
-	fmt.Print("  Connecting via SSH...\n")
-	if err := connectWithBootRetry(exec); err != nil {
-		errStr := err.Error()
-		if isNetworkError(errStr) {
-			return networkUnreachableError(host, 22, err)
-		}
-		if strings.Contains(errStr, "HOST KEY HAS CHANGED") {
-			ip := extractIP(host)
-			if ip == "" {
-				ip = host
-			}
-			fmt.Println()
-			return fmt.Errorf("%w\n\n  Run the fix above, then try neo init again", err)
-		}
-		return fmt.Errorf("SSH connection failed: %w", err)
-	}
-	defer exec.Close()
-
-	return setupServer(exec, cfg, name, host, keyPath)
+	return password, err
 }
 
 // isNetworkError reports whether errStr is a network-level SSH failure (the TCP
@@ -303,199 +259,223 @@ func setupServer(exec *ssh.Executor, cfg *config.Config, name, host, keyPath str
 
 	ui.Success(fmt.Sprintf("Connected (%s, %s RAM, %s CPU)", osInfo, memInfo, cpuInfo))
 
-	// Detect server IP
 	serverIP := extractIP(host)
 	if serverIP == "" {
 		serverIP, _ = exec.Run("curl -sf https://ifconfig.me")
 	}
 
-	// System update — use the right package manager for the OS
-	spin := ui.NewSpinner("Updating system packages...")
-	spin.Start()
-	pkgMgr := detectPackageManager(osID)
-	switch pkgMgr {
-	case "dnf":
-		exec.RunQuiet("dnf upgrade -y -q")
-	case "yum":
-		exec.RunQuiet("yum upgrade -y -q")
-	default:
-		// Fresh cloud VMs run cloud-init / unattended-upgrades on first boot,
-		// which holds the dpkg lock. Make every apt call wait for it (up to 5 min)
-		// instead of failing with "Could not get lock /var/lib/dpkg/lock-frontend".
-		// Written to apt.conf.d so it also covers the Docker install script's own
-		// apt-get calls (curl get.docker.com | sh), which is where init failed.
-		exec.RunQuiet(`echo 'DPkg::Lock::Timeout "300";' > /etc/apt/apt.conf.d/99neo-lock-timeout`)
-		exec.RunQuiet("DEBIAN_FRONTEND=noninteractive apt-get update -qq")
-		exec.RunQuiet("DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq")
-	}
-	spin.Stop()
-	ui.Success("System packages updated")
+	initStep(2, "Preparing the system")
+	prepareSystem(exec, osID, totalRAMMB)
 
-	// Add swap if none exists — size based on total RAM:
-	//   ≤ 2 GB RAM  → 2 GB swap
-	//   2–8 GB RAM  → 1× RAM (rounded to nearest GB)
-	//   > 8 GB RAM  → skip (sufficient RAM, swap not worth the disk cost)
-	if swapInfo, _ := exec.Run("swapon --show --noheadings"); swapInfo == "" {
-		if swapGB := swapSize(totalRAMMB); swapGB > 0 {
-			spin = ui.NewSpinner(fmt.Sprintf("Configuring swap (%d GB)...", swapGB))
-			spin.Start()
-			exec.RunQuiet(fmt.Sprintf("fallocate -l %dG /swapfile", swapGB))
-			exec.RunQuiet("chmod 600 /swapfile")
-			exec.RunQuiet("mkswap /swapfile")
-			exec.RunQuiet("swapon /swapfile")
-			exec.RunQuiet("echo '/swapfile none swap sw 0 0' >> /etc/fstab")
-			exec.RunQuiet("sysctl -w vm.swappiness=10")
-			exec.RunQuiet("echo 'vm.swappiness=10' >> /etc/sysctl.conf")
-			spin.Stop()
-			ui.Success(fmt.Sprintf("Swap enabled (%d GB, swappiness=10)", swapGB))
-		}
-	}
-
-	// Install Docker if needed (or warn about existing containers)
+	initStep(3, "Installing Docker")
 	docker := remote.NewDocker(exec)
-	if !docker.IsInstalled() {
-		spin = ui.NewSpinner("Installing Docker...")
-		spin.Start()
-		if err := docker.Install(); err != nil {
-			spin.Stop()
-			return fmt.Errorf("install docker: %w", err)
-		}
-		spin.Stop()
-	} else {
-		// Docker already present — check for running containers
-		if running := docker.RunningContainers(); len(running) > 0 {
-			fmt.Println()
-			fmt.Println("  " + ui.Yellow.Render("⚠  Docker is already installed with running services:"))
-			for _, name := range running {
-				fmt.Println("     " + ui.Faint.Render("•") + " " + name)
-			}
-			fmt.Println()
-			var confirm bool
-			huh.NewConfirm().
-				Title("Stop these services and set up neo?").
-				Value(&confirm).
-				Run() //nolint:errcheck
-			if !confirm {
-				ui.Info("Cancelled. Run neo init again when ready.")
-				return nil
-			}
-			spin = ui.NewSpinner("Stopping existing containers...")
-			spin.Start()
-			docker.StopAll(running)
-			spin.Stop()
-			ui.Success("Existing containers stopped")
-		}
+	if ok, err := ensureDocker(docker); err != nil || !ok {
+		return err
 	}
 	dockerVer, _ := docker.Version()
-	ui.Success(fmt.Sprintf("Docker %s ready", dockerVer))
-
-	// Create Docker network
 	if err := docker.CreateNetwork(config.DockerNetwork); err != nil {
 		return fmt.Errorf("create network: %w", err)
 	}
-	ui.Success(fmt.Sprintf("Docker network %q created", config.DockerNetwork))
+	ui.Success(fmt.Sprintf("Docker %s ready", dockerVer))
 
-	// Start Caddy
+	initStep(4, "Starting the web proxy (Caddy)")
 	caddy := remote.NewCaddy(exec)
-	if !caddy.IsRunning() {
-		// Check for port conflicts before trying to start
-		if conflict := caddy.CheckPortConflict(); conflict != "" {
-			return fmt.Errorf("port conflict: %s — please free ports 80 and 443, then run neo init again", conflict)
-		}
-
-		spin = ui.NewSpinner("Starting Caddy reverse proxy...")
-		spin.Start()
-		var caddyErr error
-		if caddy.Exists() {
-			caddyErr = caddy.Start()
-		} else {
-			caddyErr = caddy.StartContainer()
-		}
-		spin.Stop()
-		if caddyErr != nil {
-			return fmt.Errorf("start caddy: %w", caddyErr)
-		}
+	if err := ensureCaddy(caddy); err != nil {
+		return err
 	}
 	caddyVer, _ := caddy.Version()
-	ui.Success(fmt.Sprintf("Caddy %s running (ports 80, 443)", caddyVer))
+	ui.Success(fmt.Sprintf("Caddy %s running", caddyVer))
+	portsOpen := checkPortAccess(serverIP)
 
-	// Add welcome page for direct IP access. Non-fatal, but surface a failure:
-	// a silently-swallowed error here used to hide a half-configured Caddy
-	// (no apps/http server), which then broke the first real deploy.
-	if serverIP != "" {
+	initStep(5, "Saving")
+	// Keeps existing state: running init again must not forget deployed apps.
+	st, err := state.LoadOrInit(exec, serverIP)
+	if err != nil {
+		return fmt.Errorf("server state: %w", err)
+	}
+	if n := len(st.Apps); n > 0 {
+		ui.Success(fmt.Sprintf("Kept %d app(s) already on this server", n))
+	}
+
+	// Page shown when someone opens the server's IP. Not fatal, and not wanted
+	// on a server that was put in stealth mode.
+	if serverIP != "" && !st.StealthMode {
 		if err := caddy.AddWelcomePage(serverIP); err != nil {
 			ui.Error(fmt.Sprintf("Welcome page not added: %s", err))
-			ui.Info("Not fatal — deploys still work. Re-add later by toggling: neo stealth (twice).")
+			ui.Info("Deploys still work. To try again, run neo stealth twice.")
 		}
 	}
 
-	// Check port accessibility from outside
-	checkPortAccess(serverIP)
-
-	// Initialize remote state
-	if err := state.Init(exec, serverIP); err != nil {
-		return fmt.Errorf("init state: %w", err)
-	}
-	ui.Success("State initialized")
-
-	// Save local config
 	srv := config.Server{
 		Name:          name,
 		Host:          host,
 		Port:          22,
+		Key:           keyPath,
 		InitializedAt: time.Now().UTC().Format(time.RFC3339),
-	}
-	if keyPath != "" {
-		srv.Key = keyPath
 	}
 	cfg.AddServer(srv)
 	if err := config.Save(cfg); err != nil {
 		return fmt.Errorf("save config: %w", err)
 	}
+	ui.Success(fmt.Sprintf("Saved as %q in %s", name, config.Path()))
 
-	// Success card
 	card := ui.NewCard()
 	card.Add(ui.Green.Render("✓") + " Server ready!")
 	card.Blank()
 	card.AddKV("Name", name)
 	card.AddKV("Host", host)
-	if keyPath != "" {
-		card.AddKV("Key", keyPath)
-	}
-	card.AddKV("Docker", dockerVer)
-	card.AddKV("Caddy", caddyVer+" (auto-SSL)")
 	card.Blank()
-	card.Add("Deploy your first app:")
-	card.Add("  neo deploy")
+	if !portsOpen {
+		card.Add(ui.Yellow.Render("!") + " Open ports 80 and 443 in your firewall first.")
+		card.Blank()
+	}
+	card.Add("Next, deploy a project that has a Dockerfile:")
+	card.Add("  cd your-project")
+	if cfg.Current == name {
+		card.Add("  neo deploy")
+	} else {
+		card.Add("  neo deploy --server " + name)
+	}
 	card.Render()
 
-	promptStar()
+	printStarRequest()
 	return nil
 }
 
-// promptStar invites the user to star the repo on GitHub after a successful
-// init. Best-effort — with no TTY it just prints the link.
-func promptStar() {
-	const repoURL = "https://github.com/solutionforest/neo"
-	fmt.Println()
-	fmt.Printf("  %s Enjoying neo? A GitHub star helps a lot.\n", ui.Yellow.Render("★"))
+// prepareSystem updates packages and adds swap. Neither is required for neo to
+// work, so failures are reported and setup continues.
+func prepareSystem(exec *ssh.Executor, osID string, totalRAMMB int) {
+	run := func(cmd string) error {
+		if exec.User() != "root" {
+			cmd = "sudo sh -c " + ssh.ShellQuote(cmd)
+		}
+		return exec.RunQuiet(cmd)
+	}
 
-	var open bool
-	if err := huh.NewConfirm().
-		Title("Star neo on GitHub?").
-		Description("Opens " + repoURL + " in your browser.").
-		Affirmative("Star ★").
-		Negative("Maybe later").
-		Value(&open).
-		Run(); err != nil {
-		fmt.Printf("  %s\n\n", ui.Cyan.Render(repoURL))
+	spin := ui.NewSpinner("Updating system packages (this can take a few minutes)...")
+	spin.Start()
+	var err error
+	if detectPackageManager(osID) == "dnf" {
+		err = run("dnf upgrade -y -q")
+	} else {
+		// Fresh cloud VMs run cloud-init / unattended-upgrades on first boot,
+		// which holds the dpkg lock. Make every apt call wait for it (up to 5 min)
+		// instead of failing with "Could not get lock /var/lib/dpkg/lock-frontend".
+		// Written to apt.conf.d so it also covers the Docker install script's own
+		// apt-get calls (curl get.docker.com | sh), which is where init failed.
+		run(`echo 'DPkg::Lock::Timeout "300";' > /etc/apt/apt.conf.d/99neo-lock-timeout`) //nolint:errcheck
+		err = run("export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get upgrade -y -qq")
+	}
+	spin.Stop()
+	if err != nil {
+		ui.Error(fmt.Sprintf("System packages were not updated: %s", err))
+		ui.Info("Continuing — update them yourself later.")
+	} else {
+		ui.Success("System packages updated")
+	}
+
+	// Add swap if none exists — size based on total RAM, see swapSize.
+	if swapInfo, _ := exec.Run("swapon --show --noheadings"); swapInfo != "" {
 		return
 	}
-	if open {
-		openBrowser(repoURL)
-	} else {
-		fmt.Printf("  %s\n\n", ui.Cyan.Render(repoURL))
+	swapGB := swapSize(totalRAMMB)
+	if swapGB == 0 {
+		return
 	}
+	spin = ui.NewSpinner(fmt.Sprintf("Configuring swap (%d GB)...", swapGB))
+	spin.Start()
+	err = run(fmt.Sprintf("fallocate -l %dG /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile", swapGB))
+	if err == nil {
+		run("grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab")                        //nolint:errcheck
+		run("sysctl -w vm.swappiness=10; grep -q '^vm.swappiness' /etc/sysctl.conf || echo 'vm.swappiness=10' >> /etc/sysctl.conf") //nolint:errcheck
+	}
+	spin.Stop()
+	if err != nil {
+		ui.Info(fmt.Sprintf("Swap not added (%s) — continuing without it", err))
+	} else {
+		ui.Success(fmt.Sprintf("Swap enabled (%d GB)", swapGB))
+	}
+}
+
+// ensureDocker installs Docker, or checks with the user before stopping
+// containers neo did not create. Returns false when the user cancels.
+func ensureDocker(docker *remote.Docker) (bool, error) {
+	if !docker.IsInstalled() {
+		spin := ui.NewSpinner("Installing Docker...")
+		spin.Start()
+		err := docker.Install()
+		spin.Stop()
+		if err != nil {
+			return false, fmt.Errorf("install docker: %w", err)
+		}
+		// The install is `curl | sh`, which succeeds even when the download fails.
+		if !docker.IsInstalled() {
+			return false, fmt.Errorf("Docker did not install — check that the server can reach %s, then run neo init again", config.DockerInstallURL())
+		}
+		return true, nil
+	}
+
+	others := foreignContainers(docker.RunningContainers())
+	if len(others) == 0 {
+		return true, nil
+	}
+	fmt.Println("  " + ui.Yellow.Render("⚠  This server is already running containers that neo did not create:"))
+	for _, name := range others {
+		fmt.Println("     " + ui.Faint.Render("•") + " " + name)
+	}
+	var confirm bool
+	huh.NewConfirm().
+		Title("Stop these containers and continue?").
+		Value(&confirm).
+		Run() //nolint:errcheck
+	if !confirm {
+		ui.Info("Cancelled. Nothing was stopped. Run neo init again when ready.")
+		return false, nil
+	}
+	spin := ui.NewSpinner("Stopping existing containers...")
+	spin.Start()
+	err := docker.StopAll(others)
+	spin.Stop()
+	if err != nil {
+		return false, fmt.Errorf("stop existing containers: %w", err)
+	}
+	ui.Success("Existing containers stopped")
+	return true, nil
+}
+
+// foreignContainers drops neo's own containers, so running init again doesn't
+// offer to stop the proxy, apps and databases it is managing.
+func foreignContainers(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if n == remote.CaddyContainer || strings.HasPrefix(n, config.AppContainerPrefix) || strings.HasPrefix(n, config.SvcContainerPrefix) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func ensureCaddy(caddy *remote.Caddy) error {
+	if caddy.IsRunning() {
+		return nil
+	}
+	if conflict := caddy.CheckPortConflict(); conflict != "" {
+		return fmt.Errorf("port conflict: %s — please free ports 80 and 443, then run neo init again", conflict)
+	}
+	spin := ui.NewSpinner("Starting Caddy...")
+	spin.Start()
+	defer spin.Stop()
+	var err error
+	if caddy.Exists() {
+		err = caddy.Start()
+	} else {
+		err = caddy.StartContainer()
+	}
+	if err != nil {
+		return fmt.Errorf("start caddy: %w", err)
+	}
+	return nil
 }
 
 // deriveServerName extracts a short name from the host string.
@@ -656,33 +636,23 @@ func swapSize(ramMB int) int {
 	return 0
 }
 
-// checkPortAccess verifies port 80 and 443 are reachable from outside.
-func checkPortAccess(serverIP string) {
+// checkPortAccess reports whether ports 80 and 443 are reachable from here.
+func checkPortAccess(serverIP string) bool {
 	if serverIP == "" {
-		return
+		return true // unknown, so don't warn
 	}
-
-	fmt.Println()
-	fmt.Println("  " + ui.Bold.Render("Firewall check:"))
-
-	ports := []struct {
-		port int
-		name string
-	}{
-		{80, "HTTP (80)"},
-		{443, "HTTPS (443)"},
-	}
-
-	for _, p := range ports {
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", serverIP, p.port), 3*time.Second)
+	allOpen := true
+	for _, port := range []int{80, 443} {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", serverIP, port), 3*time.Second)
 		if err != nil {
-			fmt.Printf("  %s  %-14s %s\n", ui.Red.Render("✗"), p.name, ui.Faint.Render("not reachable — check your firewall/security group"))
-		} else {
-			conn.Close()
-			fmt.Printf("  %s  %-14s %s\n", ui.Green.Render("✓"), p.name, ui.Faint.Render("open"))
+			allOpen = false
+			ui.Error(fmt.Sprintf("Port %d is not reachable — check your firewall or cloud security group", port))
+			continue
 		}
+		conn.Close()
+		ui.Success(fmt.Sprintf("Port %d is open", port))
 	}
-	fmt.Println()
+	return allOpen
 }
 
 // deployNeoKey ensures neo's managed SSH key exists and is deployed to the server.

@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/config"
-	"github.com/vxero/neo/internal/license"
 	"github.com/vxero/neo/internal/remote"
 	neossh "github.com/vxero/neo/internal/ssh"
 	"github.com/vxero/neo/internal/state"
@@ -69,6 +68,7 @@ func runDashboard(cmd *cobra.Command, args []string) error {
 		appSummary, serviceSummary := cachedDashboardSummaries(cfg)
 		action := tuiMainMenu(cfg, appSummary, serviceSummary)
 		if action == "quit" {
+			printStarRequest()
 			return nil
 		}
 		if action == "" {
@@ -98,10 +98,6 @@ func runDashboard(cmd *cobra.Command, args []string) error {
 			}
 		case "deploy":
 			if err := tuiDeployProject(); err != nil {
-				ui.Error(err.Error())
-			}
-		case "license":
-			if err := runLicenseMenu(); err != nil {
 				ui.Error(err.Error())
 			}
 		}
@@ -286,14 +282,6 @@ func cachedDashboardSummaries(cfg *config.Config) (string, string) {
 	return app, svc
 }
 
-// licenseSummary returns a short status string for the License menu item.
-func licenseSummary(cfg *config.Config) string {
-	if license.IsActivated(cfg.LicenseKey) {
-		return ui.Green.Render("Activated · " + license.MaskKey(cfg.LicenseKey))
-	}
-	return ui.Yellow.Render("Not activated") + ui.Faint.Render(" · neo activate")
-}
-
 // formatCacheAge returns a human-readable duration string for cache age display.
 func formatCacheAge(d time.Duration) string {
 	switch {
@@ -450,7 +438,6 @@ func tuiMainMenu(cfg *config.Config, appSummary, serviceSummary string) string {
 		{fmt.Sprintf("%-22s%s", "Services", serviceSummary), "services"},
 		{fmt.Sprintf("%-22s%s", "Live Metrics", ui.Faint.Render("CPU, RAM, containers")), "metrics"},
 		{"Deploy Project", "deploy"},
-		{fmt.Sprintf("%-22s%s", "License", licenseSummary(cfg)), "license"},
 	}
 
 	action := ui.Select(title, opts)
@@ -558,7 +545,7 @@ func tuiAddServer(cfg *config.Config) error {
 	}
 	huh.NewInput().Title("Server name (leave empty to auto-detect)").Value(&name).Run()                       //nolint:errcheck
 	huh.NewInput().Title("SSH key path (leave empty to use default ~/.ssh/id_ed25519)").Value(&keyPath).Run() //nolint:errcheck
-	return runInitWithKey(host, name, keyPath)
+	return runInit(host, name, keyPath)
 }
 
 // tuiAttachServer prompts for an already-initialized server and runs the attach
@@ -1329,7 +1316,8 @@ func tuiSSHServer() error {
 
 // buildSSHArgs builds the base ssh arguments for a server (port + key).
 func buildSSHArgs(srv *config.Server) []string {
-	args := []string{"-o", "StrictHostKeyChecking=accept-new"}
+	// Ask before trusting a new host, as neo's own SSH client does.
+	args := []string{"-o", "StrictHostKeyChecking=ask"}
 	if srv.Port != 0 && srv.Port != 22 {
 		args = append(args, "-p", fmt.Sprintf("%d", srv.Port))
 	}
