@@ -4,7 +4,7 @@ All notable changes to Neo will be documented here.
 
 ---
 
-## Unreleased
+## v0.27.0 — 2026-12-28
 
 ### Changed
 
