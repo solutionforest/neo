@@ -74,7 +74,7 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.27"
           cache: true
       - uses: dtolnay/rust-toolchain@stable
         with:

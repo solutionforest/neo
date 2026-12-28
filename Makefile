@@ -1,8 +1,7 @@
 VERSION ?= dev
 BINARY  := neo
 IMAGE   ?= vxero/neo
-GO_IMAGE ?= golang:1.24-alpine
-DEV_LICENSE_BYPASS ?= false
+GO_IMAGE ?= golang:1.27-alpine
 
 # Staging base URL — every endpoint derives from this single value.
 # Override via env: make build-staging STAGING_BASE_URL=https://your-host
@@ -13,8 +12,7 @@ ifneq (,$(findstring -staging,$(VERSION)))
 LDFLAGS := -s -w -X main.version=$(VERSION) \
 	-X github.com/vxero/neo/internal/config.DefaultBaseURL=$(STAGING_BASE_URL)
 else
-LDFLAGS := -s -w -X main.version=$(VERSION) \
-	-X github.com/vxero/neo/internal/license.DevLicenseBypass=$(DEV_LICENSE_BYPASS)
+LDFLAGS := -s -w -X main.version=$(VERSION)
 endif
 HOSTOS ?= $(shell uname -s | sed -e 's/Darwin/darwin/' -e 's/Linux/linux/' -e 's/MINGW.*/windows/' -e 's/MSYS.*/windows/' -e 's/CYGWIN.*/windows/')
 HOSTARCH ?= $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/amd64/amd64/' -e 's/arm64/arm64/' -e 's/aarch64/arm64/')
@@ -29,7 +27,7 @@ build:
 	$(DOCKER_GO) sh -c '$(GO_BIN) mod download && CGO_ENABLED=0 GOOS=$(HOSTOS) GOARCH=$(HOSTARCH) $(GO_BIN) build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/neo'
 
 build-dev:
-	$(MAKE) build VERSION=dev-local DEV_LICENSE_BYPASS=true
+	$(MAKE) build VERSION=dev-local
 
 build-staging:
 	$(MAKE) build VERSION=$(VERSION)-staging BINARY=$(BINARY)-staging
