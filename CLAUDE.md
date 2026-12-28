@@ -66,7 +66,10 @@ All Docker operations as SSH commands. Key methods:
 - `CopyVolume` — for volume mounting
 
 ### Remote Caddy (`internal/remote/caddy.go`)
-Caddy Admin API calls via `curl` over SSH:
+Caddy Admin API calls via `curl` over SSH.
+
+**The admin API must stay unreachable from app containers.** Caddy shares the `neo` network with every app, so it listens on the Caddy container's own localhost and port 2019 is not published. `adminCurl` enters that network namespace with `nsenter`; always use it, never `curl localhost:2019`. Servers set up by 0.26 or older still listen on every interface until `neo init`, `neo caddy update`, `neo caddy reload` or `neo caddy dns` runs `LockAdmin()`. `neo deploy` only warns, because older Neo versions on a teammate's machine can't change routes once it is locked.
+
 - `StartContainer()` — launches neo-caddy with auto-SSL
 - `AddRoute(appID, domain, upstream)` — **replaces** the route with this `@id` (deletes first, then POSTs). Caddy keeps `@id` unique, so a plain POST over a live route either errors or leaves the stale route in front — that silently kept serving the old handler chain when `basic_auth` was added to an existing app.
 - `RemoveRoute(appID)` — removes route by ID
@@ -102,13 +105,16 @@ Remote server state at `/etc/neo/state.json` — read/written over SSH:
 
 ### App Registry (`internal/app/`)
 YAML manifests embedded in the binary via `//go:embed templates/*/manifest.yml`. `neo install`
-reads them to **scaffold a project folder** (docker-compose.yml + .neo.yml + .env with generated
-secrets) — it does not install anything on the server; `neo deploy` does that afterwards.
+reads them to **scaffold a project folder** (Dockerfile + docker-compose.yml + .neo.yml + .env with
+generated secrets) — it does not install anything on the server; `neo deploy` does that afterwards.
 Each template defines:
 - Image, port, volumes, env vars
 - Bundled services (postgres, mysql, redis, clickhouse)
 - Health check endpoint
 - Auto-generation specs for secrets (`generate: hex:64`)
+- Optional `command` and `workers`
+
+The scaffolded `.neo.yml` lists its databases under `bundled_services:` (`commands/bundled.go`). `neo deploy` creates each one once and never replaces it — unlike a sidecar, which is replaced on every deploy and would put two database processes on one volume.
 
 ### UI (`internal/ui/`)
 - **banner.go** — ASCII logo with ⚡ emoji
@@ -571,6 +577,9 @@ make sandbox-distro DISTRO=debian-12   # single distro
 make sandbox-list                      # show the distro matrix
 make sandbox-keep                      # keep containers alive after tests
 make sandbox-down                      # tear down all sandbox containers
+./test/sandbox/e2e.sh                  # init, deploy, proxy, backup (commands/e2e_test.go)
+E2E_USER=deploy ./test/sandbox/e2e.sh  # the same as a sudo user instead of root
+./test/sandbox/e2e.sh TestE2ETemplates ghost   # scaffold, deploy, back up and restore templates
 ```
 
 #### Distro Matrix
@@ -668,7 +677,7 @@ plans/                       # Planning documents (gitignored — local working 
 | `neo` (no args) | Interactive TUI dashboard |
 | `neo init <user@host>` | Initialize remote server |
 | `neo deploy [app]` | Deploy app/project to server |
-| `neo install [app]` | Scaffold a bundled app template into a folder (compose + .neo.yml + .env), then `neo deploy` |
+| `neo install [app]` | Scaffold a bundled app template into a folder (Dockerfile + compose + .neo.yml + .env), then `neo deploy` |
 | `neo list` | List apps on server |
 | `neo status` | Show app/service status |
 | `neo start/stop/restart <app>` | App lifecycle |

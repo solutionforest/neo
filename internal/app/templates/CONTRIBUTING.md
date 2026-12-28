@@ -8,7 +8,7 @@ Thank you for contributing a new template to Neo. Follow these steps to create, 
 2. Add a `manifest.yml` file following the schema below.
 3. Add a `README.md` with quick facts and post-install instructions (see any existing template for the format).
 4. Run validation: `go test ./internal/app/...` to verify the manifest parses correctly.
-5. Test on a real server: `neo install <name>` and confirm the app starts, the health check passes, and the domain routes correctly.
+5. Run `./test/sandbox/e2e.sh TestE2ETemplates <name>` (needs Docker) and add the name to the `templates` job in `.github/workflows/ci.yml`. Then test on a real server: `neo install <name>` and confirm the app starts, the health check passes, and the domain routes correctly.
 6. Submit a pull request.
 
 ## Manifest Reference
@@ -22,7 +22,7 @@ Thank you for contributing a new template to Neo. Follow these steps to create, 
 | `description` | string | One-line description of the application. |
 | `category` | string | Template category (see allowed list below). |
 | `version` | string | Application version being deployed. |
-| `image` | string | Docker image with tag (e.g. `ghost:5-alpine`). |
+| `image` | string | Docker image with tag (e.g. `ghost:6-alpine`). |
 | `port` | int | Port the application listens on inside the container. |
 
 ### Metadata Fields (optional)
@@ -38,6 +38,15 @@ Thank you for contributing a new template to Neo. Follow these steps to create, 
 | `min_disk` | string | Minimum recommended disk space (e.g. `"1GB"`). |
 | `notes` | string | Multi-line post-install notes shown to the user. |
 | `links` | map | Key-value pairs of link labels to URLs (e.g. `documentation`, `source`, `docker_hub`). |
+
+### Command and workers (optional)
+
+```yaml
+command: sh -c "migrate && serve"   # replaces the image's default command
+workers:                            # extra processes from the same image
+  - name: sidekiq
+    command: bundle exec sidekiq
+```
 
 ### Volumes
 
@@ -71,7 +80,7 @@ Bundled services (databases, caches) that are deployed alongside the main app:
 ```yaml
 services:
   - name: postgres             # Service name (used in container naming)
-    image: postgres:16-alpine  # Docker image
+    image: postgres:17-alpine  # Docker image
     port: 5432                 # Service port
     volumes:                   # Service-specific volumes (same schema as above)
       - name: app-db

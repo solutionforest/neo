@@ -170,15 +170,13 @@ Remove app container (keeps data volumes).
 
 #### `neo install [app]`
 
-Interactive installer for pre-configured app templates from the registry.
+Scaffolds an app template into a folder. It does not touch a server; `neo deploy` does.
 
 Features:
 - Category-grouped template selection
 - Interactive prompts for domain, env vars
-- Shared service reuse detection (prompts to reuse existing MySQL/Redis)
-- Parallel image pull while services set up
-- Bundled service creation with env var generation
-- Health check validation via HTTP endpoint
+- Writes `Dockerfile` (`FROM <image>`), `docker-compose.yml`, `.neo.yml` and `.env` with generated secrets, readable by you only
+- Lists the databases under `bundled_services:`. `neo deploy` creates each one once, from its entry in `docker-compose.yml`, and never replaces it
 
 ---
 
@@ -333,13 +331,13 @@ Interactive mode uses system SSH for proper TTY support.
 
 #### `neo backup <app>`
 
-Backup app volumes to `.tar.gz`.
+Backup the volumes of an app, its bundled services and its sidecars to `.tar.gz`.
 
-Steps: Pause app → tar volumes → store in `/var/backups/neo/` → offer local download → resume app.
+Steps: stop the containers → tar volumes → store in `/var/backups/neo/` → start them again → offer local download.
 
 #### `neo restore <app> <backup-file>`
 
-Restore from backup. Stops app, extracts to volume mount points, restarts.
+Restore from backup. Checks the archive, stops the containers, replaces the contents of each volume in the archive (file owners included), and starts them again.
 
 #### `neo volumes`
 
@@ -789,13 +787,16 @@ All Docker operations as SSH commands.
 
 #### Caddy
 
-Caddy Admin API via `curl` over SSH.
+Caddy Admin API via `curl` over SSH, run inside the network namespace of the Caddy container (`nsenter`). The API listens on that container's localhost only, because Caddy shares its Docker network with every app.
 
 **Constants:** Container `neo-caddy`, image `caddy:2-alpine`, network `neo`, admin `http://localhost:2019`.
 
 | Method | Description |
 |--------|-------------|
 | `StartContainer()` | Pull, write Caddyfile, start with `--resume` |
+| `AdminExposed()` | Whether app containers can reach the admin API (servers set up by 0.26 or older) |
+| `LockAdmin()` | Move the admin API to localhost, live and without dropping routes |
+| `WaitReady(timeout)` | Wait until the admin API answers |
 | `Version()` | Caddy version |
 | `AddRoute(appID, domains[], upstream)` | HTTPS reverse proxy route |
 | `RemoveRoute(appID)` | Delete route |
@@ -1257,10 +1258,6 @@ Skips build entirely. Stops container, recreates with same image + updated env, 
 **Redis:**
 - Assigns next available DB number (0, 1, 2...)
 - Injects: `REDIS_URL` with DB number path
-
-### Install Integration
-
-When `neo install` deploys a template that needs a service (e.g., Ghost → MySQL), if a compatible shared service already exists, the user is prompted to reuse it instead of creating a bundled one.
 
 ---
 

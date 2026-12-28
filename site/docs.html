@@ -958,7 +958,7 @@ neo service remove mysql</pre>
 
     <div class="callout callout-warn">
         <strong>Important</strong>
-        <code>neo backup</code> creates volume-level tarballs — it stops the container, tars the volume, and restarts. This is not transaction-safe. For Docker databases, run <code>mysqldump</code> or <code>pg_dump</code> before backup for consistency.
+        <code>neo backup</code> stops the app and the databases deployed with it, copies their volumes into a tarball, and starts them again. It does not include shared services created with <code>neo service</code>; use <code>mysqldump</code> or <code>pg_dump</code> for those.
     </div>
 
     <h3>Recommended managed providers</h3>

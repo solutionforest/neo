@@ -20,7 +20,25 @@ All notable changes to Neo will be documented here.
 
 - **A one-line request for a GitHub star** when you quit the `neo` menu and after `neo init`. It replaces the prompt that waited for an answer, and is not shown in CI or when output is piped.
 
+- **App templates install current versions.** Chatwoot 4, Ghost 6, Gitea 28, n8n 3, Plausible 3, Umami 3, Uptime Kuma 2, Vaultwarden 1.38, Miniflux 2.3 and WordPress 7. This affects new `neo install` folders only; apps you already run are not changed.
+
+### Fixes
+
+- **`neo install` followed by `neo deploy` works.** The folder had no Dockerfile, so the deploy stopped, and its databases were never started. The folder now has a `Dockerfile` naming the app version, and `neo deploy` starts the databases listed under `bundled_services:` in `.neo.yml`. They are created once and are not replaced by later deploys. **What to do:** folders made by an older version need to be created again with `neo install`.
+
+- **`neo backup` includes the databases next to an app,** meaning its bundled services and sidecars. Before, it copied only the app's own volumes, so the database was missing without a warning. They are stopped while their files are copied. **What to do:** take a new backup of any app that has a database deployed with it. Shared services made with `neo service` are still not included.
+
+- **`neo restore` brings an app back as it was.** It gave every file to root and left newer files in place, so a database could refuse to start, and it reported success even when unpacking failed. It now replaces each volume in the backup, keeps file owners, and refuses a damaged file before changing anything.
+
+- **Servers that log in as a sudo user instead of root** can use `neo deploy` with a local build, `neo backup`, `neo restore`, `neo run`, `neo db`, `neo tunnel`, `neo logs --grep`, container stats and custom certificates. These ran `docker` without `sudo` and failed with "permission denied".
+
+- **A failed health check shows the last output of the new container** before removing it.
+
 ### Security
+
+- **Apps can no longer change the proxy.** Caddy's admin API was open to every container on the server's Docker network, so one compromised app could reroute or read the traffic of the others. It was never open to the internet. It now listens only inside the Caddy container.
+
+  **What to do:** run `neo upgrade` on every machine that manages the server, then `neo caddy update` once per server. Until then the server keeps working as before, and `neo deploy` prints a reminder. Neo 0.26 and older can't change domains or deploy to a server after this step, so upgrade your teammates and CI first.
 
 - **Secrets no longer appear in the server's process list.** Container env values, database passwords and proxy settings with basic-auth hashes were passed as command arguments, which any user logged in to the server could read. They are now sent over the SSH connection's input.
 - **Private temp folders.** Uploaded source, images and backups went to predictable or shared paths under `/tmp`. They now use private folders with random names, which are removed even when a deploy fails.
@@ -28,7 +46,7 @@ All notable changes to Neo will be documented here.
 - **Table names, container names and paths are quoted** everywhere they reach a shell or SQL statement.
 - **`neo key add` accepts exactly one public key.** Extra lines or `authorized_keys` options in a pasted key are rejected.
 - **Unknown host keys are never accepted silently.** `neo ssh` now asks first, and Neo Desktop checks `known_hosts` when it tests keys.
-- **`neo install` writes `docker-compose.yml` as readable by you only,** because it contains generated passwords.
+- **`neo install` writes its files as readable by you only,** because they contain generated passwords.
 - **Dependencies:** `golang.org/x/crypto` 0.31 → 0.56 and Go 1.27, which fix known SSH vulnerabilities. Building from source now needs Go 1.26 or later.
 - **Install script and download page in `site/`:** the script verifies the SHA-256 checksum before installing, and the page no longer echoes request input as HTML.
 

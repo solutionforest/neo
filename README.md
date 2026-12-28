@@ -307,7 +307,7 @@ Every time you run `neo`, you get a full TUI hub:
 #### App actions
 
 ```
-  plausible  ghcr.io/plausible/community-edition:v2.1.4
+  plausible  ghcr.io/plausible/community-edition:v3.2.2
   https://analytics.mysite.com
   Status: ● running
   └ postgres
@@ -324,7 +324,7 @@ Every time you run `neo`, you get a full TUI hub:
 
 ### 3. Scaffold an app template
 
-`neo install` doesn't touch a server — it **scaffolds a ready-to-deploy project** into a folder: a `docker-compose.yml` (the app image plus its bundled databases), a `.neo.yml`, and a `.env` with generated secrets. You then `neo deploy` it like any other project, and can edit the files first.
+`neo install` doesn't touch a server — it **scaffolds a ready-to-deploy project** into a folder: a `Dockerfile` naming the app version, a `docker-compose.yml` (the app plus its bundled databases), a `.neo.yml`, and a `.env` with generated secrets. You then `neo deploy` it like any other project, and can edit the files first.
 
 ```bash
 $ neo install plausible
@@ -341,7 +341,8 @@ $ neo install plausible
   │  ✓ Plausible Analytics scaffolded            │
   │                                              │
   │  Folder:  ./plausible                        │
-  │    docker-compose.yml · .neo.yml · .env      │
+  │    Dockerfile · docker-compose.yml           │
+  │    .neo.yml · .env                           │
   │                                              │
   │  Next steps:                                 │
   │    cd ./plausible                            │
@@ -424,9 +425,9 @@ $ neo list
 
   NAME               DOMAIN                            STATUS       IMAGE
   ──────────────────────────────────────────────────────────────────────────────
-  ● plausible        analytics.mysite.com              running      ghcr.io/plausible/community-edition:v2.1.4
+  ● plausible        analytics.mysite.com              running      ghcr.io/plausible/community-edition:v3.2.2
   ● gitea            git.mysite.com                    running      gitea/gitea:1.22-rootless
-  ○ ghost            blog.mysite.com                   stopped      ghost:5-alpine
+  ○ ghost            blog.mysite.com                   stopped      ghost:6-alpine
 
   3 apps · 2 running · 1 stopped
 ```
@@ -595,6 +596,8 @@ $ neo backup plausible
   → scp root@159.65.100.42:/var/backups/neo/plausible-20260318-143200.tar.gz .
 ```
 
+The backup holds the volumes of the app and of the databases next to it. The app is stopped while the files are copied, so the copy is consistent.
+
 ### `neo restore`
 
 ```bash
@@ -606,6 +609,8 @@ $ neo restore plausible /var/backups/neo/plausible-20260318-143200.tar.gz
 
   ✓ plausible restored successfully
 ```
+
+Each volume in the backup replaces the current one completely. A damaged backup file is refused before anything is changed.
 
 ### `neo ssh`
 
@@ -692,7 +697,7 @@ $ neo ssh --server staging
 
 ## Bundled App Templates
 
-10 production-ready templates. `neo install <app>` scaffolds each into a folder — a `docker-compose.yml` (app + bundled databases), a `.neo.yml`, and a `.env` with generated secrets — that you then ship with `neo deploy`:
+10 production-ready templates. `neo install <app>` scaffolds each into a folder — a `Dockerfile`, a `docker-compose.yml` (app + bundled databases), a `.neo.yml`, and a `.env` with generated secrets — that you then ship with `neo deploy`:
 
 | App | Category | Bundled Services |
 |-----|----------|-----------------|
@@ -709,6 +714,8 @@ $ neo ssh --server staging
 
 Each template auto-generates secrets into `.env`, wires the app to its bundled databases in `docker-compose.yml`, and sets a health check in `.neo.yml`. Edit any of it before you deploy.
 
+`neo deploy` starts the databases listed under `bundled_services:` in `.neo.yml` the first time and leaves them alone after that, so a redeploy never replaces a database. To update the app, change the version in `Dockerfile` and deploy again.
+
 ---
 
 ## How It Works
@@ -717,14 +724,14 @@ Neo is a **local CLI** — no daemon, no agent. Every operation runs over SSH:
 
 ```
 neo install ghost                # local — scaffold only
-  ↓ writes ./ghost/{docker-compose.yml, .neo.yml, .env}
+  ↓ writes ./ghost/{Dockerfile, docker-compose.yml, .neo.yml, .env}
 
 cd ghost && neo deploy
   ↓ (local — Charm TUI)
   build/pull image, read .neo.yml
   ↓ (SSH to remote server)
   docker run -d --name app-ghost --network neo ...
-  curl -X POST localhost:2019/config/... (Caddy route)
+  add the route through Caddy's admin API
   ↓ (local — Charm TUI)
   ✓ Ghost is live at https://blog.mysite.com
 ```
@@ -733,7 +740,7 @@ cd ghost && neo deploy
 
 - **SSH Executor**: Persistent connection, key-based auth (ssh-agent, ed25519, rsa)
 - **Docker**: All container management via `docker` CLI over SSH
-- **Caddy**: Reverse proxy with optional auto-SSL via Admin API (port 2019, localhost-only on server)
+- **Caddy**: Reverse proxy with optional auto-SSL via its admin API, which only listens inside the Caddy container — neither the internet nor your apps can reach it. Servers set up with Neo 0.26 or older need `neo caddy update` once
 - **Config**: `~/.neo/config.json` — multi-server local config
 - **State**: `/etc/neo/state.json` — per-server remote state
 
