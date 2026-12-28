@@ -25,6 +25,26 @@ Remote VPS (any provider)
           └── ... all on "neo" Docker network
 ```
 
+## Get started
+
+Free, with nothing to sign up for. You need a server you can reach over SSH (Ubuntu 24.04+,
+Debian, Fedora 39+, or CentOS/RHEL/Alma/Rocky 9+) and a project with a `Dockerfile`.
+
+```bash
+# 1. Install neo on your computer
+curl -fsSL https://neo.vxero.dev/neo | sh
+
+# 2. Set up your server (once per server)
+neo init root@your-server-ip
+
+# 3. Deploy, from your project folder
+neo deploy --domain app.example.com
+```
+
+`neo init` installs Docker and the Caddy web proxy, and is safe to run again if a step fails.
+After the first deploy, `neo deploy` on its own ships an update.
+Run `neo` for an interactive menu, or `neo help` for every command.
+
 ## Using Neo with AI Agents (Skills)
 
 Coding with Claude, Cursor, or another AI agent? Install the **Neo skills** so your
@@ -119,7 +139,7 @@ docker run --rm -it \
 ```
 
 Notes:
-- `make build` writes `bin/neo` using the `golang:1.24-alpine` Docker image.
+- `make build` writes `bin/neo` using the `golang:1.27-alpine` Docker image.
 - `make build-all` writes cross-platform binaries to `dist/` through the same Dockerized build flow.
 - `~/.ssh` is mounted read-only so the container can use your existing SSH keys.
 - `~/.neo` is mounted so configured servers persist between container runs.
@@ -151,7 +171,7 @@ Caveats before you build or run it:
 
 ### Build from source
 
-Prerequisites: **Rust** (via [rustup](https://rustup.rs)), **Node 18+**, and **Go 1.23+**.
+Prerequisites: **Rust** (via [rustup](https://rustup.rs)), **Node 18+**, and **Go 1.26+**.
 
 ```bash
 cd apps/desktop
@@ -210,14 +230,25 @@ $ neo
   ? Server name (leave empty to auto-detect)
   │ production
 
-  Initializing server...
+  Setting up root@159.65.100.42
 
+  [1/5] Checking the server
   ✓ Connected (Ubuntu 24.04 LTS, 4GB RAM, 2 CPU)
+
+  [2/5] Preparing the system
   ✓ System packages updated
-  ✓ Docker 27.1.1 installed
-  ✓ Docker network "neo" created
-  ✓ Caddy 2.9.1 running (ports 80, 443)
-  ✓ State initialized
+  ✓ Swap enabled (4 GB)
+
+  [3/5] Installing Docker
+  ✓ Docker 27.1.1 ready
+
+  [4/5] Starting the web proxy (Caddy)
+  ✓ Caddy 2.9.1 running
+  ✓ Port 80 is open
+  ✓ Port 443 is open
+
+  [5/5] Saving
+  ✓ Saved as "production" in ~/.neo/config.json
 ```
 
 First run detects no servers and drops you straight into setup — asks for SSH password if no keys are found, runs `apt update && upgrade`, then installs Docker and Caddy. After init completes, you land in the **interactive dashboard**.
@@ -361,11 +392,11 @@ Redeployments use **zero-downtime blue-green swaps** — the new container start
   ✓ Traffic switched to new version (myapp.example.com)
 ```
 
-If the new container fails the health check, it's automatically rolled back:
+If the new container fails the health check, it's automatically rolled back and `neo deploy` exits with a non-zero code, so CI notices:
 
 ```
-  ✗ New container failed health check — rolled back
-  → Old version still running. Debug with: neo logs my-app
+  → Rolled back — the previous version is still running.
+  the new container failed its health check
 ```
 
 No local Docker? No problem — neo uploads your source and builds on the server:
@@ -645,9 +676,7 @@ $ neo ssh --server staging
 | `neo ssh` | SSH into current server |
 | `neo run <app> -- <cmd>` | Run a command inside an app container (`-w` worker, `-i` interactive) |
 | `neo tunnel <app>` | Forward a remote port to your machine |
-| **Licensing & Meta** | |
-| `neo activate [key]` | Activate neo (free, required before use) |
-| `neo license status/deactivate` | License management |
+| **Meta** | |
 | `neo ask` | Interactive skill assistant |
 | `neo version` | Show version, check for updates |
 | `neo upgrade` | Self-update the binary |
@@ -892,7 +921,6 @@ neo/
 │   ├── firewall.go / stealth.go # CrowdSec + discovery hiding
 │   ├── db.go / dev.go / sync.go # DB browser, local dev, state→yaml sync
 │   ├── key.go / tunnel.go       # SSH key auth, port forwarding
-│   ├── license.go               # Activation + license management
 │   ├── ssh_cmd.go               # Quick SSH
 │   ├── exec_unix.go             # syscall.Exec (unix)
 │   └── exec_windows.go          # os/exec fallback (windows)
@@ -904,7 +932,6 @@ neo/
 │   │   └── crowdsec.go          # CrowdSec firewall over SSH
 │   ├── config/config.go         # ~/.neo/config.json
 │   ├── state/state.go           # /etc/neo/state.json (remote)
-│   ├── license/                 # License API client, offline cache
 │   ├── sandbox/                 # Docker sandbox test matrix + runner
 │   ├── testinfra/               # DigitalOcean integration test infra
 │   ├── app/
@@ -934,7 +961,7 @@ neo/
 | `charmbracelet/huh` | v1.0.0 | Interactive prompts |
 | `charmbracelet/lipgloss` | v1.1.0 | Terminal styling |
 | `charmbracelet/x/term` | v0.2.1 | Terminal size/state helpers |
-| `golang.org/x/crypto/ssh` | v0.31.0 | SSH client |
+| `golang.org/x/crypto/ssh` | v0.56.0 | SSH client |
 | `gopkg.in/yaml.v3` | v3.0.1 | YAML parsing |
 
 ## License
@@ -945,14 +972,12 @@ self-host it, modify it for your own use, and contribute back — see
 [CONTRIBUTING.md](CONTRIBUTING.md). Security issues go through
 [private reporting](SECURITY.md), never a public issue.
 
-Neo is **free**, but activation is **required** — every user activates a license
-key before use (`neo activate`). There is no paid tier today; all features are
-unlocked for any valid license.
+Neo is **free**, with every feature included. There is nothing to register or
+activate: no account, no email, no license key.
 
 Under ELv2 you **may not**:
 
 - provide Neo to third parties as a hosted or managed service;
-- move, change, disable, or circumvent the license-key functionality;
 - remove or obscure the licensing, copyright, or other notices.
 
 > **Note:** "source-available" is not the same as "open source" (OSI). The code

@@ -31,7 +31,7 @@ Neo is a Go CLI that manages remote servers over SSH. It runs locally and execut
 - **No Docker SDK** — All Docker commands are shell commands executed over SSH
 - **No server-side agent** — Pure SSH + shell commands
 - **State on server** — `/etc/neo/state.json` persisted via SSH read/write
-- **State on client** — `~/.neo/config.json` for server list, license, cache
+- **State on client** — `~/.neo/config.json` for server list, cache
 - **Cobra CLI** — All commands follow the `newXxxCmd() *cobra.Command` pattern
 - **Embedded templates** — App manifests embedded in binary via `//go:embed`
 
@@ -79,7 +79,9 @@ Initialize a remote server for Neo.
 | `--name` | string | auto | Server name |
 | `--key` | string | auto | Path to SSH private key |
 
-**Steps:** OS validation → system update → swap config → Docker install → network creation → Caddy start → welcome page → port check → state init → SSH key deployment.
+**Steps:** connect, deploy neo's SSH key and validate the OS → system update and swap → Docker install and network → Caddy start and port check → server state, welcome page and local config.
+
+**Running it again** is safe: existing server state (`/etc/neo/state.json`) is kept, and neo's own containers (`neo-caddy`, `app-*`, `svc-*`) are never offered for stopping.
 
 **Swap Sizing:** <=2GB RAM → 2GB swap; 2-8GB RAM → 1x RAM (rounded); >8GB → skip.
 
@@ -331,7 +333,7 @@ Interactive mode uses system SSH for proper TTY support.
 
 #### `neo backup <app>`
 
-Backup app volumes to `.tar.gz`. **Requires Neo+.**
+Backup app volumes to `.tar.gz`.
 
 Steps: Pause app → tar volumes → store in `/var/backups/neo/` → offer local download → resume app.
 
@@ -455,26 +457,6 @@ Remove ban for an IP.
 #### `neo firewall list` / `neo firewall ls`
 
 List all active firewall decisions with IP, type, origin, duration, reason.
-
----
-
-### Licensing (Neo+)
-
-#### `neo plus`
-
-Interactive license management menu.
-
-#### `neo plus activate <key>`
-
-Activate a Neo+ license key on this machine.
-
-#### `neo plus status`
-
-Show plan (Free/Plus), server limits, feature availability, expiry.
-
-#### `neo plus deactivate`
-
-Remove license from this machine.
 
 ---
 
@@ -923,7 +905,6 @@ Stored at `~/.neo/config.json`.
 |-------|------|-------------|
 | `Current` | string | Active server name |
 | `Servers` | map[string]Server | Configured servers |
-| `LicenseKey` | string | Neo+ key |
 
 **Type: `Server`** — `Name`, `Host`, `Key` strings + `Port` int + `InitializedAt` string.
 
@@ -934,7 +915,6 @@ Stored at `~/.neo/config.json`.
 | `DefaultBaseURL` | `https://neo.vxero.dev` (only hardcoded host; override via `NEO_BASE`) |
 | `DefaultAgentInstallURL` | `https://get.vxero.dev/agent` |
 | `DefaultDockerInstallURL` | `https://get.docker.com` |
-| `DefaultFreeServerLimit` | `1` |
 | `AppContainerPrefix` | `app-` |
 | `SvcContainerPrefix` | `svc-` |
 | `DockerNetwork` | `neo` |
@@ -1029,31 +1009,6 @@ Templates embedded via `//go:embed` and served from remote `templates.json`.
 
 ---
 
-### `internal/license/` — Licensing
-
-**Constants:**
-
-| Constant | Value |
-|----------|-------|
-| `DefaultLicenseAPIURL` | `https://neo.vxero.dev/api/license` |
-| `OfflineGraceDays` | 7 |
-| `MaxActivations` | 2 per key |
-| `PlanFree` | `"free"` |
-| `PlanPlus` | `"plus"` |
-
-**Features:**
-
-| Feature | Free | Plus |
-|---------|------|------|
-| `FeatureMultiServer` (Servers) | 1 server | Unlimited |
-| `FeatureBackup` (Backups) | Blocked | Unlimited |
-
-**Functions:** `MachineID()` (stable fingerprint), `Activate(key)`, `Validate(key)`, `Deactivate(key)`, `Check(key)` (cached, 3s timeout), `CurrentPlan(key)`, `Allowed(feature, plan, count)`, `Limit(feature, plan)`, `MaskKey(key)`.
-
-**Caching:** Valid license cached locally. Trusted for `OfflineGraceDays` (7 days) without network check. Falls back to stale cache on network error.
-
----
-
 ### `internal/bridge/` — Vxero Integration
 
 Currently disabled (`neo connect` shows "Coming Soon" / opens browser).
@@ -1128,7 +1083,7 @@ Templates are fetched from remote `templates.json` at install time with embedded
 
 | Path | Description |
 |------|-------------|
-| `~/.neo/config.json` | Server list, license |
+| `~/.neo/config.json` | Server list |
 | `~/.neo/neo_ed25519` | SSH private key |
 | `~/.neo/neo_ed25519.pub` | SSH public key |
 | `~/.neo/cache.json` | Dashboard cache |
@@ -1306,30 +1261,6 @@ Skips build entirely. Stops container, recreates with same image + updated env, 
 ### Install Integration
 
 When `neo install` deploys a template that needs a service (e.g., Ghost → MySQL), if a compatible shared service already exists, the user is prompted to reuse it instead of creating a bundled one.
-
----
-
-## Licensing & Feature Gates
-
-### Plans
-
-| Feature | Free | Plus |
-|---------|------|------|
-| Servers | 1 | Unlimited |
-| Backups | Blocked | Unlimited |
-| All other features | Full access | Full access |
-
-### Validation Flow
-
-```
-Check(key):
-  1. If cached status exists and within grace period (7 days) → return cached
-  2. HTTP POST to license API (3s timeout)
-  3. On success: cache result, return
-  4. On network error: return stale cache if exists, else free status
-```
-
-**Machine ID:** `SHA256(hostname + OS + arch)` first 8 bytes. Max 2 activations per key.
 
 ---
 
