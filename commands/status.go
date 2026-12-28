@@ -122,7 +122,7 @@ func runStatus() error {
 
 	// Container stats
 	containerStats := ""
-	if out, err := exec.Run(`docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null`); err == nil {
+	if out, err := exec.Run(exec.SudoPrefix() + `docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null`); err == nil {
 		containerStats = strings.TrimSpace(out)
 	}
 
@@ -205,7 +205,7 @@ func fetchLiveMetrics(exec *ssh.Executor) (string, error) {
 
 	// Container stats
 	containerOut, _ := exec.Run(
-		`docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}' 2>/dev/null`)
+		exec.SudoPrefix() + `docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}' 2>/dev/null`)
 
 	// Parse VM metrics
 	vm := map[string]string{}
@@ -440,7 +440,7 @@ func runStatusJSON() error {
 
 	// Container stats
 	statsOut, _ := exec.Run(
-		`docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null`)
+		exec.SudoPrefix() + `docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null`)
 	for _, line := range strings.Split(strings.TrimSpace(statsOut), "\n") {
 		parts := strings.SplitN(line, "\t", 3)
 		if len(parts) == 3 {

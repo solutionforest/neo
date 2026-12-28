@@ -894,6 +894,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 			ok := waitForHealthy(docker, nextN, port, 120*time.Second)
 			spin.Stop()
 			if !ok {
+				printLastLogs(docker, nextN)
 				for _, n := range nextNames {
 					docker.Remove(n)
 				}
@@ -1063,6 +1064,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 
 		if !healthy {
 			explainCommandExit(docker, nextName, appCommand)
+			printLastLogs(docker, nextName)
 			if recreate {
 				return recreateFailed("New container failed health check")
 			}
@@ -2205,7 +2207,7 @@ func transferImageParallel(tmpFile string, fileSize int64, sshExec *neossh.Execu
 	// Reassemble chunks on server and pipe into docker load
 	spin2 := ui.NewSpinner("Loading image on server...")
 	spin2.Start()
-	_, loadErr := sshExec.Run(fmt.Sprintf("cat %s/part.* | gunzip | docker load", remoteDir))
+	_, loadErr := sshExec.Run(fmt.Sprintf("cat %s/part.* | gunzip | %sdocker load", remoteDir, sshExec.SudoPrefix()))
 	spin2.Stop()
 
 	if loadErr != nil {
@@ -2232,7 +2234,7 @@ func transferImageStream(tmpFile string, sshExec *neossh.Executor) error {
 
 	spin := ui.NewSpinner(fmt.Sprintf("Transferring and loading image on server (%.0f MB)...", mb))
 	spin.Start()
-	_, err = sshExec.StreamInput("gunzip | docker load", f)
+	_, err = sshExec.StreamInput("gunzip | "+sshExec.SudoPrefix()+"docker load", f)
 	spin.Stop()
 
 	if err != nil {
@@ -2544,6 +2546,13 @@ func explainCommandExit(docker *remote.Docker, containerName, command string) {
 	ui.Error(fmt.Sprintf("The container exited on its own. command: is set to %q.", command))
 	ui.Info("A container's command is its main process — it has to keep running.")
 	ui.Info("For one-off setup tasks (migrations, storage:link, cache warming) use release: instead, which runs them in the container and then continues the deploy.")
+}
+
+// printLastLogs shows why a new container failed. It is removed right after, so
+// this is the only chance to see its output.
+func printLastLogs(docker *remote.Docker, container string) {
+	ui.Info("Last output of the new container:")
+	docker.Logs(container, 20, false, os.Stderr) //nolint:errcheck // best effort
 }
 
 // deploymentIdentifier builds the tag suffix and deployment id: a sortable
@@ -2956,6 +2965,7 @@ func deployEnvFromFile(envName string, envCfg NeoEnvironment, serverOverride, im
 	}
 
 	if !waitForHealthy(docker, nextName, port, 120*time.Second) {
+		printLastLogs(docker, nextName)
 		if !recreate {
 			docker.Remove(nextName)
 		}

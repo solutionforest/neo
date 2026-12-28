@@ -2,8 +2,8 @@ name: n8n
 title: "n8n"
 description: "Workflow automation tool"
 category: automation
-version: "1.72"
-image: n8nio/n8n:1.72
+version: "3.7"
+image: n8nio/n8n:3.7.6
 port: 5678
 maintainer: vxero
 official: true

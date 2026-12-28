@@ -2,8 +2,8 @@ name: ghost
 title: "Ghost"
 description: "Professional publishing platform"
 category: blogging
-version: "5.98"
-image: ghost:5-alpine
+version: "6"
+image: ghost:6-alpine
 port: 2368
 maintainer: vxero
 official: true

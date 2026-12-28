@@ -4,9 +4,9 @@ Minimalist and opinionated RSS feed reader with a clean interface.
 
 ## Quick Facts
 
-- **Image**: `miniflux/miniflux:2.2.5`
+- **Image**: `miniflux/miniflux:2.3.7`
 - **Port**: 8080
-- **Services**: PostgreSQL 16 (bundled)
+- **Services**: PostgreSQL 17 (bundled)
 - **Min RAM**: 256MB
 
 ## Post-Install

@@ -4,9 +4,9 @@ Lightweight, self-hosted Git service with a GitHub-like interface.
 
 ## Quick Facts
 
-- **Image**: `gitea/gitea:1.22-rootless`
+- **Image**: `gitea/gitea:28.5-rootless`
 - **Port**: 3000
-- **Services**: PostgreSQL 16 (bundled)
+- **Services**: PostgreSQL 17 (bundled)
 - **Min RAM**: 512MB
 
 ## Post-Install

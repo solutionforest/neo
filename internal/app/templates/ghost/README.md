@@ -4,7 +4,7 @@ Professional publishing platform for blogs, newsletters, and paid memberships.
 
 ## Quick Facts
 
-- **Image**: `ghost:5-alpine`
+- **Image**: `ghost:6-alpine`
 - **Port**: 2368
 - **Services**: MySQL 8.0 (bundled)
 - **Min RAM**: 512MB

@@ -67,8 +67,8 @@ func runTunnel(svcName string, localPort int) error {
 	// Resolve the container's IP on the server (Docker bridge is reachable from host)
 	containerName := config.SvcContainerShared(svcName)
 	containerIP, err := sshExec.Run(fmt.Sprintf(
-		"docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' %s",
-		containerName,
+		"%sdocker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' %s",
+		sshExec.SudoPrefix(), containerName,
 	))
 	if err != nil || containerIP == "" {
 		ui.Error(fmt.Sprintf("Could not get container IP for %s — is the service running?", svcName))

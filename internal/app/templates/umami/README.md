@@ -4,9 +4,9 @@ Simple, fast, privacy-focused web analytics as an alternative to Google Analytic
 
 ## Quick Facts
 
-- **Image**: `ghcr.io/umami-software/umami:postgresql-v2.15.0`
+- **Image**: `ghcr.io/umami-software/umami:3.5.1`
 - **Port**: 3000
-- **Services**: PostgreSQL 16 (bundled)
+- **Services**: PostgreSQL 17 (bundled)
 - **Min RAM**: 512MB
 
 ## Post-Install

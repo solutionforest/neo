@@ -4,9 +4,9 @@ Workflow automation tool that lets you connect anything to everything.
 
 ## Quick Facts
 
-- **Image**: `n8nio/n8n:1.72`
+- **Image**: `n8nio/n8n:3.7.6`
 - **Port**: 5678
-- **Services**: PostgreSQL 16 (bundled)
+- **Services**: PostgreSQL 17 (bundled)
 - **Min RAM**: 1GB
 
 ## Post-Install

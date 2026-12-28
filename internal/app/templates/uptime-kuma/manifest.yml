@@ -2,8 +2,8 @@ name: uptime-kuma
 title: "Uptime Kuma"
 description: "Self-hosted monitoring tool"
 category: monitoring
-version: "1.23"
-image: louislam/uptime-kuma:1
+version: "2.5"
+image: louislam/uptime-kuma:2
 port: 3001
 maintainer: vxero
 official: true

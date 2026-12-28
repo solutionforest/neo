@@ -189,7 +189,8 @@ func runDbShell(appName string) error {
 	}
 	defer sshExec.RunQuiet("rm -f " + neossh.ShellQuote(envFile)) //nolint:errcheck
 
-	remoteCmd := fmt.Sprintf("docker exec -it --env-file %s %s %s",
+	remoteCmd := fmt.Sprintf("%sdocker exec -it --env-file %s %s %s",
+		sshExec.SudoPrefix(),
 		neossh.ShellQuote(envFile), neossh.ShellQuote(db.Container), client)
 
 	sshPath, err := exec.LookPath("ssh")

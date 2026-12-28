@@ -4,9 +4,9 @@ Open-source customer engagement platform with live chat, email, and social media
 
 ## Quick Facts
 
-- **Image**: `chatwoot/chatwoot:v3.14.0`
+- **Image**: `chatwoot/chatwoot:v4.21.0`
 - **Port**: 3000
-- **Services**: PostgreSQL 16 + Redis 7 (both bundled)
+- **Services**: PostgreSQL 17 + Redis 7 (both bundled)
 - **Min RAM**: 2GB
 
 ## Post-Install

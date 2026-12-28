@@ -2,8 +2,8 @@ name: wordpress
 title: "WordPress"
 description: "The world's most popular CMS"
 category: cms
-version: "6.7"
-image: wordpress:6.7-apache
+version: "7.2"
+image: wordpress:7.2-apache
 port: 80
 maintainer: vxero
 official: true

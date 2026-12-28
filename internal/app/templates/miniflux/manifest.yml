@@ -2,8 +2,8 @@ name: miniflux
 title: "Miniflux"
 description: "Minimalist and opinionated RSS feed reader"
 category: reading
-version: "2.2"
-image: miniflux/miniflux:2.2.5
+version: "2.3"
+image: miniflux/miniflux:2.3.7
 port: 8080
 maintainer: vxero
 official: true

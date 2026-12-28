@@ -643,6 +643,20 @@ func (d *Docker) ExecStream(container, cmd string, w io.Writer) error {
 	return d.exec.Stream(full, w)
 }
 
+// CopyTo copies a file on the server into a container.
+func (d *Docker) CopyTo(container, src, dst string) error {
+	return d.exec.RunQuiet(fmt.Sprintf("%s cp %s %s:%s", d.bin(), ssh.ShellQuote(src), ssh.ShellQuote(container), ssh.ShellQuote(dst)))
+}
+
+// NamedVolumes lists the named volumes mounted in a container.
+func (d *Docker) NamedVolumes(container string) ([]string, error) {
+	out, err := d.exec.Run(fmt.Sprintf(
+		`%s inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}' %s`,
+		d.bin(), ssh.ShellQuote(container),
+	))
+	return strings.Fields(out), err
+}
+
 // Build builds an image from a build context directory on the remote server.
 func (d *Docker) Build(contextDir, dockerfile, tag string, w io.Writer) error {
 	cmd := fmt.Sprintf("DOCKER_BUILDKIT=1 %s build -t %s -f %s %s", d.bin(), ssh.ShellQuote(tag), ssh.ShellQuote(dockerfile), ssh.ShellQuote(contextDir))

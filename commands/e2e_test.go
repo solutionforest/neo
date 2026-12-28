@@ -112,6 +112,35 @@ func (e *e2e) wantLocked(when string) {
 	}
 }
 
+func (e *e2e) app(name string) state.App {
+	e.Helper()
+	st, err := state.Load(e.exec)
+	if err != nil {
+		e.Fatal(err)
+	}
+	a, ok := st.Apps[name]
+	if !ok {
+		e.Fatalf("%s is not in the server state", name)
+	}
+	return a
+}
+
+// backup runs neo backup and returns the archive's path on the server.
+func (e *e2e) backup(name string) string {
+	e.Helper()
+	if err := runBackup(name); err != nil {
+		e.Fatalf("backup %s: %v", name, err)
+	}
+	return e.run("ls -t /var/backups/neo/" + name + "-* | head -1")
+}
+
+func (e *e2e) restore(name, file string) {
+	e.Helper()
+	if err := restoreApp(e.exec, e.app(name), file); err != nil {
+		e.Fatalf("restore %s: %v", name, err)
+	}
+}
+
 func (e *e2e) project(files map[string]string) string {
 	e.Helper()
 	dir := e.TempDir()
@@ -210,18 +239,30 @@ docker run -d --name neo-caddy --network neo --restart unless-stopped -p 80:80 -
 		wantPage(name+", after a restart", "v2")
 	}
 
-	st, err := state.Load(e.exec)
-	if err != nil {
-		t.Fatal(err)
+	e.app("hello") // still known after running init again
+	if err := runBackup("hello"); err == nil {
+		t.Error("backing up an app without volumes must say there is nothing to back up")
 	}
-	if _, ok := st.Apps["hello"]; !ok {
-		t.Error("running init again forgot the app")
+	if err := runDeploy(project("v2", "volumes:\n  data: /data\n"), deployFlags{}); err != nil {
+		t.Fatalf("deploy with a volume: %v", err)
 	}
-	if err := runBackup("hello"); err != nil {
-		t.Errorf("backup: %v", err)
+	e.run("docker exec app-hello sh -c 'echo kept > /data/old && chown 70:70 /data/old && chmod 600 /data/old'")
+	backup := e.backup("hello")
+	e.run("docker exec app-hello sh -c 'rm /data/old; echo x > /data/new'")
+	e.restore("hello", backup)
+	if got := e.run("docker exec app-hello sh -c 'stat -c %a:%u /data/old; cat /data/old; ls /data'"); got != "600:70\nkept\nold" {
+		t.Errorf("restored volume: %q", got)
 	}
-	if out := e.run("stat -c %a /var/backups/neo; ls /var/backups/neo"); !strings.HasPrefix(out, "700\nhello-") {
-		t.Errorf("backup directory: %s", out)
+	e.run("head -c 100 " + backup + " > /var/backups/neo/broken.tar.gz")
+	if err := restoreApp(e.exec, e.app("hello"), "/var/backups/neo/broken.tar.gz"); err == nil {
+		t.Error("a damaged backup must be refused")
+	}
+	if got := e.run("docker exec app-hello cat /data/old"); got != "kept" {
+		t.Errorf("a damaged backup changed the volume: %q", got)
+	}
+	wantPage("after restoring", "v2")
+	if got := e.run("stat -c %a /var/backups/neo"); got != "700" {
+		t.Errorf("backup directory mode %s", got)
 	}
 	if out := e.run("ls -A /tmp | grep '^neo\\.' || true"); out != "" {
 		t.Errorf("temp files left on the server: %s", out)
@@ -277,20 +318,26 @@ func TestE2ETemplates(t *testing.T) {
 			t.Errorf("%s: redeploy replaced a database container", name)
 		}
 
-		// An app that listens but can't reach its database answers 5xx.
-		url := fmt.Sprintf("http://$(docker inspect -f '{{.NetworkSettings.Networks.neo.IPAddress}}' %s):%d%s", container, m.Port, m.Health.Path)
-		code := ""
-		for i := 0; i < 45; i++ {
-			code = e.run("curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' " + url + " || true")
-			if code != "000" && code < "500" {
-				break
+		answers := func(when string) bool {
+			url := fmt.Sprintf("http://$(docker inspect -f '{{.NetworkSettings.Networks.neo.IPAddress}}' %s):%d%s", container, m.Port, m.Health.Path)
+			code := ""
+			for range 45 {
+				// An app that listens but can't reach its database answers 5xx.
+				code = e.run("curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' " + url + " || true")
+				if code != "000" && code < "500" {
+					return true
+				}
+				time.Sleep(2 * time.Second)
 			}
-			time.Sleep(2 * time.Second)
-		}
-		if code == "000" || code >= "500" {
 			logs()
-			t.Errorf("%s: %s answers HTTP %s", name, m.Health.Path, code)
+			t.Errorf("%s: %s answers HTTP %s %s", name, m.Health.Path, code, when)
+			return false
 		}
+		if !answers("after deploying") {
+			continue
+		}
+		e.restore(name, e.backup(name))
+		answers("after restoring a backup")
 	}
 }
 

@@ -1335,15 +1335,14 @@ func (c *Caddy) LoadCertificate(certID, certPath, keyPath string) error {
 	containerCert := dir + "/cert.pem"
 	containerKey := dir + "/key.pem"
 
-	// Copy cert files into Caddy container
 	docker := NewDocker(c.raw)
-	c.exec.RunQuiet(fmt.Sprintf("docker exec %s mkdir -p %s", ssh.ShellQuote(CaddyContainer), ssh.ShellQuote(dir)))
-	if _, err := docker.Exec(CaddyContainer, fmt.Sprintf("sh -c 'cat > %s' < %s", containerCert, ssh.ShellQuote(certPath))); err != nil {
-		// Fallback: copy via docker cp
-		c.exec.RunQuiet(fmt.Sprintf("docker cp %s %s:%s", ssh.ShellQuote(certPath), ssh.ShellQuote(CaddyContainer), ssh.ShellQuote(containerCert)))
+	if _, err := docker.Exec(CaddyContainer, "mkdir -p "+ssh.ShellQuote(dir)); err != nil {
+		return fmt.Errorf("create certificate directory: %w", err)
 	}
-	if _, err := docker.Exec(CaddyContainer, fmt.Sprintf("sh -c 'cat > %s' < %s", containerKey, ssh.ShellQuote(keyPath))); err != nil {
-		c.exec.RunQuiet(fmt.Sprintf("docker cp %s %s:%s", ssh.ShellQuote(keyPath), ssh.ShellQuote(CaddyContainer), ssh.ShellQuote(containerKey)))
+	for src, dst := range map[string]string{certPath: containerCert, keyPath: containerKey} {
+		if err := docker.CopyTo(CaddyContainer, src, dst); err != nil {
+			return fmt.Errorf("copy %s into Caddy: %w", src, err)
+		}
 	}
 
 	return c.applyCertificateConfig(containerCert, containerKey)
@@ -1419,14 +1418,12 @@ func (c *Caddy) IsRunning() bool {
 
 // Exists checks if the Caddy container exists (running or stopped).
 func (c *Caddy) Exists() bool {
-	out, _ := c.exec.Run(fmt.Sprintf("docker inspect --format '{{.Name}}' %s 2>/dev/null", ssh.ShellQuote(CaddyContainer)))
-	return strings.TrimSpace(out) != ""
+	return NewDocker(c.raw).ImageOf(CaddyContainer) != ""
 }
 
 // Start starts an existing stopped Caddy container.
 func (c *Caddy) Start() error {
-	_, err := c.exec.Run(fmt.Sprintf("docker start %s", ssh.ShellQuote(CaddyContainer)))
-	return err
+	return NewDocker(c.raw).Start(CaddyContainer)
 }
 
 // CheckPortConflict returns a warning string if ports 80 or 443 are in use
