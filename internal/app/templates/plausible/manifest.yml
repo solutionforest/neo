@@ -5,6 +5,7 @@ category: analytics
 version: "2.1.4"
 image: ghcr.io/plausible/community-edition:v2.1.4
 port: 8000
+command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
 maintainer: vxero
 official: true
 website: https://plausible.io

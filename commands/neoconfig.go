@@ -216,33 +216,36 @@ type NeoEnvironment struct {
 
 // NeoConfig represents a .neo.yml project configuration file.
 type NeoConfig struct {
-	Name           string                    `yaml:"name,omitempty"`
-	Server         string                    `yaml:"server,omitempty"`
-	Domain         string                    `yaml:"domain,omitempty"`  // single domain (backward compat)
-	Domains        []string                  `yaml:"domains,omitempty"` // multiple domains (takes precedence)
-	Port           int                       `yaml:"port,omitempty"`
-	HTTPS          *bool                     `yaml:"https,omitempty"`      // nil=default, true=HTTPS, false=HTTP-only
-	EdgeHTTPS      bool                      `yaml:"edge_https,omitempty"` // HTTP origin behind HTTPS edge proxy (e.g. Cloudflare Flexible)
-	SSL            *NeoSSL                   `yaml:"ssl,omitempty"`
-	BasicAuth      *NeoBasicAuth             `yaml:"basic_auth,omitempty"` // HTTP basic auth at proxy layer
-	Env            map[string]string         `yaml:"env,omitempty"`
-	EnvFile        string                    `yaml:"env_file,omitempty"`
-	EnvEncrypted   string                    `yaml:"env_encrypted,omitempty"` // Laravel-encrypted env file (php artisan env:encrypt); auto-detects .env.encrypted
-	Command        CommandString             `yaml:"command,omitempty"`       // override the app image CMD (must be a long-running process)
-	Dockerfile     string                    `yaml:"dockerfile,omitempty"`    // Dockerfile path relative to project root (default: Dockerfile); --dockerfile overrides
-	ComposeService string                    `yaml:"compose_service,omitempty"`
-	Restart        string                    `yaml:"restart,omitempty"` // Docker restart policy (default: unless-stopped)
-	Health         *NeoHealth                `yaml:"health,omitempty"`  // Docker health check
-	Hooks          *NeoHooks                 `yaml:"hooks,omitempty"`
-	Release        HookCommands              `yaml:"release,omitempty"` // commands run inside the new container before traffic switches
-	Environments   map[string]NeoEnvironment `yaml:"environments,omitempty"`
-	Workers        map[string]NeoWorker      `yaml:"workers,omitempty"`
-	Sidecars       map[string]NeoSidecar     `yaml:"sidecars,omitempty"`
-	Volumes        map[string]NeoVolume      `yaml:"volumes,omitempty"`
-	Dev            *NeoDevConfig             `yaml:"dev,omitempty"`      // dev-only settings for `neo dev`
-	Scale          int                       `yaml:"scale,omitempty"`    // number of app replicas (default: 1)
-	Strategy       string                    `yaml:"strategy,omitempty"` // "blue-green" (default) or "recreate" for stateful apps
-	Hostname       string                    `yaml:"hostname,omitempty"` // fixed container hostname (default: app name under recreate)
+	Name           string            `yaml:"name,omitempty"`
+	Server         string            `yaml:"server,omitempty"`
+	Domain         string            `yaml:"domain,omitempty"`  // single domain (backward compat)
+	Domains        []string          `yaml:"domains,omitempty"` // multiple domains (takes precedence)
+	Port           int               `yaml:"port,omitempty"`
+	HTTPS          *bool             `yaml:"https,omitempty"`      // nil=default, true=HTTPS, false=HTTP-only
+	EdgeHTTPS      bool              `yaml:"edge_https,omitempty"` // HTTP origin behind HTTPS edge proxy (e.g. Cloudflare Flexible)
+	SSL            *NeoSSL           `yaml:"ssl,omitempty"`
+	BasicAuth      *NeoBasicAuth     `yaml:"basic_auth,omitempty"` // HTTP basic auth at proxy layer
+	Env            map[string]string `yaml:"env,omitempty"`
+	EnvFile        string            `yaml:"env_file,omitempty"`
+	EnvEncrypted   string            `yaml:"env_encrypted,omitempty"` // Laravel-encrypted env file (php artisan env:encrypt); auto-detects .env.encrypted
+	Command        CommandString     `yaml:"command,omitempty"`       // override the app image CMD (must be a long-running process)
+	Dockerfile     string            `yaml:"dockerfile,omitempty"`    // Dockerfile path relative to project root (default: Dockerfile); --dockerfile overrides
+	ComposeService string            `yaml:"compose_service,omitempty"`
+	// BundledServices names compose services (databases) that belong to this app.
+	// Deploy creates each once and keeps it running across redeploys.
+	BundledServices []string                  `yaml:"bundled_services,omitempty"`
+	Restart         string                    `yaml:"restart,omitempty"` // Docker restart policy (default: unless-stopped)
+	Health          *NeoHealth                `yaml:"health,omitempty"`  // Docker health check
+	Hooks           *NeoHooks                 `yaml:"hooks,omitempty"`
+	Release         HookCommands              `yaml:"release,omitempty"` // commands run inside the new container before traffic switches
+	Environments    map[string]NeoEnvironment `yaml:"environments,omitempty"`
+	Workers         map[string]NeoWorker      `yaml:"workers,omitempty"`
+	Sidecars        map[string]NeoSidecar     `yaml:"sidecars,omitempty"`
+	Volumes         map[string]NeoVolume      `yaml:"volumes,omitempty"`
+	Dev             *NeoDevConfig             `yaml:"dev,omitempty"`      // dev-only settings for `neo dev`
+	Scale           int                       `yaml:"scale,omitempty"`    // number of app replicas (default: 1)
+	Strategy        string                    `yaml:"strategy,omitempty"` // "blue-green" (default) or "recreate" for stateful apps
+	Hostname        string                    `yaml:"hostname,omitempty"` // fixed container hostname (default: app name under recreate)
 }
 
 // ReleaseCommands returns the release commands to run inside the new container,

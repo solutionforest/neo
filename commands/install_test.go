@@ -35,20 +35,20 @@ func TestScaffoldGeneration(t *testing.T) {
 	}
 	appEnv := resolveScaffoldEnv(m, "blog.example.com", nil, serviceEnvs)
 
-	if appEnv["database__connection__host"] != "mysql" {
-		t.Errorf("host = %q, want compose service name 'mysql'", appEnv["database__connection__host"])
+	if appEnv["database__connection__host"] != "svc-ghost-mysql" {
+		t.Errorf("host = %q, want container name svc-ghost-mysql", appEnv["database__connection__host"])
 	}
 	if appEnv["database__connection__password"] != serviceEnvs["mysql"]["MYSQL_PASSWORD"] {
 		t.Error("app DB password not wired to the generated service secret")
 	}
 
 	compose := composeYAML(m, serviceEnvs)
-	for _, want := range []string{"image: ghost:5-alpine", "image: mysql:8.4", "ghost-content:/var/lib/ghost/content", "depends_on:", "- mysql", "ghost-mysql: {}"} {
+	for _, want := range []string{"build: .", "image: mysql:8.4", "container_name: svc-ghost-mysql", "ghost-content:/var/lib/ghost/content", "depends_on:", "- mysql", "ghost-mysql: {}"} {
 		if !strings.Contains(compose, want) {
 			t.Errorf("compose missing %q\n%s", want, compose)
 		}
 	}
-	for _, want := range []string{"name: ghost", "domain: blog.example.com", "port: 2368", "compose_service: ghost"} {
+	for _, want := range []string{"name: ghost", "domain: blog.example.com", "port: 2368", "compose_service: ghost", "https: true", "  - mysql\n", "  content: /var/lib/ghost/content"} {
 		if !strings.Contains(neoYML(m, "blog.example.com"), want) {
 			t.Errorf(".neo.yml missing %q", want)
 		}
@@ -105,8 +105,8 @@ func TestResolveEnvVarsEmptyDomain(t *testing.T) {
 	}
 
 	env := resolveScaffoldEnv(m, "", nil, nil)
-	if env["APP_URL"] != "https://" {
-		t.Errorf("APP_URL = %q (empty domain case)", env["APP_URL"])
+	if v, ok := env["APP_URL"]; ok {
+		t.Errorf("APP_URL = %q, want it left out without a domain", v)
 	}
 }
 

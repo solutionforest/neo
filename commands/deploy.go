@@ -723,6 +723,11 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		}
 	}
 
+	bundled, err := bundledServices(absPath, neoConfig)
+	if err != nil {
+		return err
+	}
+
 	// Run pre-build hook locally before Docker build
 	if neoConfig != nil && neoConfig.Hooks != nil {
 		hEnv := hookEnvVars(appName, resolvedEnv, domain, srv.Host)
@@ -736,6 +741,11 @@ func runDeploy(projectPath string, flags deployFlags) error {
 	} else {
 		err = deployViaRemoteBuild(absPath, dockerfile, imageTag, sshExec, docker)
 	}
+	if err != nil {
+		return err
+	}
+
+	appServices, err := ensureBundledServices(docker, appName, bundled)
 	if err != nil {
 		return err
 	}
@@ -1482,7 +1492,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		InternalPort: port,
 		Env:          env,
 		Volumes:      declaredVolumes,
-		Services:     make(map[string]state.AppService),
+		Services:     appServices,
 		Workers:      workerStates,
 		Sidecars:     sidecarStates,
 		Restart:      appRestart,
@@ -1496,7 +1506,11 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		InstalledAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	if isRedeploy {
-		stateApp.Services = existing.Services
+		for name, svc := range existing.Services {
+			if _, ok := stateApp.Services[name]; !ok {
+				stateApp.Services[name] = svc
+			}
+		}
 		stateApp.InstalledAt = existing.InstalledAt
 		// Redeploy without a .neo.yml (state-driven): keep the existing basic auth.
 		if neoConfig == nil {
@@ -1553,6 +1567,7 @@ func runDeploy(projectPath string, flags deployFlags) error {
 		return ""
 	}())
 	card.Render()
+	warnCaddyAdminExposed(caddy)
 
 	return nil
 }
@@ -2324,6 +2339,9 @@ func runDeployAll(absPath, dockerfile string, flags deployFlags, neoConfig *NeoC
 
 	// --all builds one image and ships it everywhere, so the environments have to
 	// agree on which Dockerfile that image comes from.
+	if len(neoConfig.BundledServices) > 0 {
+		return fmt.Errorf("bundled_services: does not work with --all — deploy one environment at a time: neo deploy --to <environment>")
+	}
 	if err := checkAllDockerfilesAgree(neoConfig, flags.dockerfile != ""); err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ type composeService struct {
 	Image       string      `yaml:"image"`
 	Build       interface{} `yaml:"build"` // string or map
 	Ports       []string    `yaml:"ports"`
+	Expose      []string    `yaml:"expose"` // ports open to other containers only
 	Environment interface{} `yaml:"environment"` // map or list
 	EnvFile     interface{} `yaml:"env_file"`    // string or list
 	Volumes     []string    `yaml:"volumes"`     // "name:/path" or "/host:/path"

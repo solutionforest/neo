@@ -15,6 +15,8 @@ type Manifest struct {
 	Version     string           `yaml:"version"`
 	Image       string           `yaml:"image"`
 	Port        int              `yaml:"port"`
+	Command     string           `yaml:"command,omitempty"` // replaces the image's default command
+	Workers     []WorkerSpec     `yaml:"workers,omitempty"` // background processes from the same image
 	Volumes     []VolumeSpec     `yaml:"volumes,omitempty"`
 	Env         []EnvSpec        `yaml:"env,omitempty"`
 	Services    []ServiceSpec    `yaml:"services,omitempty"`
@@ -30,6 +32,12 @@ type Manifest struct {
 	MinDisk       string            `yaml:"min_disk,omitempty"`
 	Notes         string            `yaml:"notes,omitempty"`
 	Links         map[string]string `yaml:"links,omitempty"`
+}
+
+// WorkerSpec describes a background process that runs from the app's image.
+type WorkerSpec struct {
+	Name    string `yaml:"name"`
+	Command string `yaml:"command"`
 }
 
 // VolumeSpec describes a named volume.
