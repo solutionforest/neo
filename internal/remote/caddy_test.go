@@ -3,6 +3,7 @@ package remote
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -460,6 +461,15 @@ func (f *fakeExecutor) Run(cmd string) (string, error) {
 	resp := f.responses[0]
 	f.responses = f.responses[1:]
 	return resp.out, resp.err
+}
+
+// StreamInput records the input after the command so tests can assert on both.
+func (f *fakeExecutor) StreamInput(cmd string, stdin io.Reader) (string, error) {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return "", err
+	}
+	return f.Run(cmd + "\n" + string(data))
 }
 
 func (f *fakeExecutor) RunQuiet(cmd string) error {

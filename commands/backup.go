@@ -52,10 +52,13 @@ func runBackup(appName string) error {
 	docker := remote.NewDocker(exec)
 	containerName := config.AppContainer(appName)
 	timestamp := time.Now().UTC().Format("20060102-150405")
-	backupFile := fmt.Sprintf("%s/%s-%s.tar.gz", config.BackupDir, appName, timestamp)
+	backupFile := fmt.Sprintf("%s/%s-%s.tar.gz", config.BackupDir, sanitizeName(appName), timestamp)
 
-	// Ensure backup directory exists
-	exec.RunQuiet(fmt.Sprintf("mkdir -p %s", config.BackupDir))
+	// Backups hold database contents, so only root may read them.
+	sudo := exec.SudoPrefix()
+	if err := exec.RunQuiet(fmt.Sprintf("%[1]smkdir -p %[2]s && %[1]schmod 700 %[2]s", sudo, config.BackupDir)); err != nil {
+		return fmt.Errorf("prepare backup directory: %w", err)
+	}
 
 	// Pause app
 	spin := ui.NewSpinner(fmt.Sprintf("Pausing %s...", appName))
@@ -96,7 +99,7 @@ func runBackup(appName string) error {
 	spin.Stop()
 
 	// Get backup size
-	size, _ := exec.Run(fmt.Sprintf("du -h %s | cut -f1", neossh.ShellQuote(backupFile)))
+	size, _ := exec.Run(fmt.Sprintf("%sdu -h %s | cut -f1", sudo, neossh.ShellQuote(backupFile)))
 
 	ui.Success(fmt.Sprintf("Backup created: %s (%s)", backupFile, size))
 
@@ -112,7 +115,7 @@ func runBackup(appName string) error {
 	}
 
 	localFile := filepath.Base(backupFile)
-	f, err := os.Create(localFile)
+	f, err := os.OpenFile(localFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create local file: %w", err)
 	}
@@ -120,7 +123,7 @@ func runBackup(appName string) error {
 
 	spin = ui.NewSpinner(fmt.Sprintf("Downloading %s...", localFile))
 	spin.Start()
-	err = exec.Stream(fmt.Sprintf("cat %s", neossh.ShellQuote(backupFile)), f)
+	err = exec.Stream(fmt.Sprintf("%scat %s", sudo, neossh.ShellQuote(backupFile)), f)
 	spin.Stop()
 
 	if err != nil {
@@ -193,8 +196,14 @@ func runRestore(appName, backupFile string) error {
 	spin.Start()
 
 	backupPath := backupFile
-	if !exec.FileExists(backupFile) {
-		remotePath := fmt.Sprintf("/tmp/neo-restore-%s.tar.gz", sanitizeName(appName))
+	if err := exec.RunQuiet(exec.SudoPrefix() + "test -f " + neossh.ShellQuote(backupFile)); err != nil {
+		tmpDir, err := exec.MakeTempDir()
+		if err != nil {
+			spin.Stop()
+			return err
+		}
+		defer exec.RunQuiet("rm -rf " + neossh.ShellQuote(tmpDir)) //nolint:errcheck
+		remotePath := tmpDir + "/backup.tar.gz"
 		if err := exec.Upload(backupFile, remotePath); err != nil {
 			spin.Stop()
 			return fmt.Errorf("upload backup: %w", err)

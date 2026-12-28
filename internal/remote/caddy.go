@@ -46,10 +46,12 @@ func (c *Caddy) adminWrite(method, url, payload string) error {
 	// path, so an unquoted interpolation here would be a shell injection vector.
 	cmd := fmt.Sprintf(`curl -s -w '\n%%{http_code}' -X %s %s`, method, ssh.ShellQuote(url))
 	if payload != "" {
-		cmd += fmt.Sprintf(` -H 'Content-Type: application/json' -d %s`, ssh.ShellQuote(payload))
+		// Sent on stdin: a route can carry basic-auth hashes, which must not show
+		// up in the server's process list.
+		cmd += ` -H 'Content-Type: application/json' --data-binary @-`
 	}
 
-	out, err := c.exec.Run(cmd)
+	out, err := c.exec.StreamInput(cmd, strings.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("caddy admin %s %s: %w", method, adminPath(url), err)
 	}
@@ -82,21 +84,6 @@ func (c *Caddy) adminRead(url string) (string, error) {
 		return "", nil
 	}
 	return body, nil
-}
-
-// adminWriteFile is adminWrite for a payload too large to pass inline — the
-// welcome page HTML is written to a temp file and handed to curl as -d @path
-// rather than risking ARG_MAX on the command line.
-func (c *Caddy) adminWriteFile(method, url, path string) error {
-	cmd := fmt.Sprintf(
-		`curl -s -w '\n%%{http_code}' -X %s %s -H 'Content-Type: application/json' -d @%s`,
-		method, ssh.ShellQuote(url), ssh.ShellQuote(path),
-	)
-	out, err := c.exec.Run(cmd)
-	if err != nil {
-		return fmt.Errorf("caddy admin %s %s: %w", method, adminPath(url), err)
-	}
-	return parseAdminResponse(method, url, out)
 }
 
 // adminSet writes a value to a config path whether or not the key already
@@ -206,6 +193,7 @@ func WildcardDomain(baseDomain string) string {
 type caddyExecutor interface {
 	Run(cmd string) (string, error)
 	RunQuiet(cmd string) error
+	StreamInput(cmd string, stdin io.Reader) (string, error)
 	WriteFileElevated(remotePath string, data []byte, mode os.FileMode) error
 	FileExists(path string) bool
 }
@@ -1502,10 +1490,6 @@ hr{border:none;border-top:1px solid var(--border);margin:24px 0}
 		return err
 	}
 
-	// Write payload to a temp file to avoid shell quoting issues with complex HTML
-	writeCmd := fmt.Sprintf("cat > /tmp/neo-welcome.json << 'NEOJSON'\n%s\nNEOJSON", string(data))
-	c.exec.RunQuiet(writeCmd)
-
 	// Ensure srv0 exists
 	if err := c.ensureHTTPServer(); err != nil {
 		return fmt.Errorf("ensure Caddy HTTP server: %w", err)
@@ -1513,5 +1497,5 @@ hr{border:none;border-top:1px solid var(--border);margin:24px 0}
 
 	// Remove old welcome route if exists, then add new
 	c.exec.RunQuiet(fmt.Sprintf("curl -sf -X DELETE %s/id/neo-welcome 2>/dev/null || true", CaddyAdminURL))
-	return c.adminWriteFile("POST", CaddyAdminURL+"/config/apps/http/servers/srv0/routes", "/tmp/neo-welcome.json")
+	return c.adminWrite("POST", CaddyAdminURL+"/config/apps/http/servers/srv0/routes", string(data))
 }

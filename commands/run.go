@@ -134,7 +134,7 @@ func runExecInteractive(srv *config.Server, containerName string, cmdArgs []stri
 	ui.ShowCursor()
 
 	// Build remote command with proper quoting
-	parts := []string{"docker", "exec", "-it", containerName}
+	parts := []string{"docker", "exec", "-it", ssh.ShellQuote(containerName)}
 	for _, a := range cmdArgs {
 		parts = append(parts, ssh.ShellQuote(a))
 	}

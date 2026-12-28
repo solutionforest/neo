@@ -3,8 +3,11 @@ package remote
 import (
 	"fmt"
 	"io"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vxero/neo/internal/config"
 	"github.com/vxero/neo/internal/ssh"
@@ -43,7 +46,7 @@ func (d *Docker) Install() error {
 		return err
 	}
 	if user := d.exec.User(); user != "root" {
-		d.exec.RunQuiet("usermod -aG docker " + user)
+		d.exec.RunQuiet("sudo usermod -aG docker " + ssh.ShellQuote(user))
 	}
 	return nil
 }
@@ -101,11 +104,76 @@ type RunOpts struct {
 	HealthTimeout     string // e.g. "10s"
 	HealthRetries     int    // e.g. 3
 	HealthStartPeriod string // e.g. "40s"
+
+	// Set by runScript only.
+	envFileVar string   // shell variable holding the path of the env file
+	passEnv    []string // exported variables passed by name
 }
 
 // Run creates and starts a container.
+//
+// With env vars set, the command is sent as a script on stdin so that no value
+// appears in the server's process list, which every local user can read.
 func (d *Docker) Run(opts RunOpts) (string, error) {
-	return d.exec.Run(runCommand(d.bin(), opts))
+	if len(opts.Env) == 0 {
+		return d.exec.Run(runCommand(d.bin(), opts))
+	}
+	shell := "sh -s"
+	if d.exec.User() != "root" {
+		shell = "sudo sh -s" // sudo drops exported variables, so elevate the whole script
+	}
+	script, err := runScript(opts)
+	if err != nil {
+		return "", err
+	}
+	return d.exec.StreamInput(shell, strings.NewReader(script))
+}
+
+// maxEnvFileLine stays below the 64 KiB line limit of Docker's --env-file parser.
+const maxEnvFileLine = 60 * 1024
+
+var (
+	envFileKey    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+	shellVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+// runScript builds a shell script that starts a container without putting any
+// env value on a command line. Values go through a private temp file read with
+// --env-file. That format holds one line per variable, so multi-line and very
+// long values are exported instead and passed by name with `-e KEY`.
+func runScript(opts RunOpts) (string, error) {
+	var file, exports strings.Builder
+	for _, k := range sortedEnvKeys(opts.Env) {
+		v := opts.Env[k]
+		oneLine := !strings.ContainsAny(v, "\r\n") && utf8.ValidString(v) && len(k)+len(v) < maxEnvFileLine
+		switch {
+		case oneLine && envFileKey.MatchString(k):
+			fmt.Fprintf(&file, "%s=%s\n", k, v)
+		case shellVariable.MatchString(k):
+			fmt.Fprintf(&exports, "export %s=%s\n", k, ssh.ShellQuote(v))
+			opts.passEnv = append(opts.passEnv, k)
+		default:
+			return "", fmt.Errorf("invalid environment variable name %q", k)
+		}
+	}
+	opts.Env = nil
+
+	var b strings.Builder
+	b.WriteString("umask 077\nenv_file=$(mktemp) || exit 1\ntrap 'rm -f \"$env_file\"' EXIT\n")
+	fmt.Fprintf(&b, "printf %%s %s > \"$env_file\" || exit 1\n", ssh.ShellQuote(file.String()))
+	b.WriteString(exports.String())
+	opts.envFileVar = "env_file"
+	b.WriteString(runCommand("docker", opts) + " </dev/null\n")
+	return b.String(), nil
+}
+
+func sortedEnvKeys(env map[string]string) []string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // runCommand builds the `docker run` command line for opts.
@@ -134,8 +202,11 @@ func runCommand(bin string, opts RunOpts) string {
 	for _, f := range opts.EnvFiles {
 		args = append(args, "--env-file", ssh.ShellQuote(f))
 	}
-	for k, v := range opts.Env {
-		args = append(args, "-e", ssh.ShellQuote(fmt.Sprintf("%s=%s", k, v)))
+	if opts.envFileVar != "" {
+		args = append(args, "--env-file", `"$`+opts.envFileVar+`"`)
+	}
+	for _, k := range opts.passEnv {
+		args = append(args, "-e", ssh.ShellQuote(k))
 	}
 	if opts.Entrypoint != "" {
 		args = append(args, "--entrypoint", ssh.ShellQuote(opts.Entrypoint))

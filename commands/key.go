@@ -8,6 +8,7 @@ import (
 	"github.com/vxero/neo/internal/config"
 	"github.com/vxero/neo/internal/ssh"
 	"github.com/vxero/neo/internal/ui"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // keyServer resolves the target server for a key command. With no --server flag
@@ -262,17 +263,24 @@ func runKeyRemove(numStr string) error {
 		return fmt.Errorf("cannot remove your own key — you would lose server access")
 	}
 
-	// Remove the line from authorized_keys using grep -vF
-	removeCmd := fmt.Sprintf(
-		`grep -vF %s ~/.ssh/authorized_keys > /tmp/neo_ak_tmp && mv /tmp/neo_ak_tmp ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
-		ssh.ShellQuote(target),
-	)
-	if err := exec.RunQuiet(removeCmd); err != nil {
+	if err := exec.RunQuiet(removeKeyCommand(target)); err != nil {
 		return fmt.Errorf("remove key: %w", err)
 	}
 
 	ui.Success(fmt.Sprintf("Key removed: %s", ui.Bold.Render(comment)))
 	return nil
+}
+
+// removeKeyCommand drops every authorized_keys line that contains the exact key
+// line. The new file is written next to the original in ~/.ssh: a fixed name in
+// /tmp could be created first by another user on the server. grep exits 1 when
+// no lines are left, which is not an error here.
+func removeKeyCommand(line string) string {
+	return fmt.Sprintf(
+		`umask 077; f=$(mktemp ~/.ssh/authorized_keys.XXXXXX) || exit 1; `+
+			`grep -vF %s ~/.ssh/authorized_keys > "$f"; [ $? -le 1 ] && mv "$f" ~/.ssh/authorized_keys || { rm -f "$f"; exit 1; }`,
+		ssh.ShellQuote(line),
+	)
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────────
@@ -295,12 +303,13 @@ func keyComment(line string) string {
 	return line
 }
 
-// isValidSSHPublicKey does a basic sanity check on the key format.
+// isValidSSHPublicKey reports whether s is exactly one public key. A pasted key
+// comes from someone else, so extra lines (which would authorize more keys) and
+// authorized_keys options are rejected.
 func isValidSSHPublicKey(s string) bool {
-	parts := strings.Fields(s)
-	if len(parts) < 2 {
+	if strings.ContainsAny(s, "\r\n") {
 		return false
 	}
-	keyType := parts[0]
-	return strings.HasPrefix(keyType, "ssh-") || strings.HasPrefix(keyType, "ecdsa-")
+	_, _, options, rest, err := gossh.ParseAuthorizedKey([]byte(s))
+	return err == nil && len(options) == 0 && len(rest) == 0
 }
