@@ -323,7 +323,7 @@ func TestE2ETemplates(t *testing.T) {
 			code := ""
 			for range 45 {
 				// An app that listens but can't reach its database answers 5xx.
-				code = e.run("curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' " + url + " || true")
+				code = e.run("curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: " + name + ".test' -H 'X-Forwarded-Proto: https' " + url + " || true")
 				if code != "000" && code < "500" {
 					return true
 				}
