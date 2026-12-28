@@ -53,11 +53,7 @@ export function Popover() {
           <span>Neo</span>
         </div>
         <div className="head-right">
-          {hello && !hello.activated ? (
-            <span className="badge bad">activate</span>
-          ) : (
-            hello && <span className="ver">{hello.cliCore}</span>
-          )}
+          {hello && <span className="ver">{hello.cliCore}</span>}
         </div>
       </header>
 

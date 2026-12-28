@@ -2,9 +2,10 @@ name: plausible
 title: "Plausible Analytics"
 description: "Privacy-friendly Google Analytics alternative"
 category: analytics
-version: "2.1.4"
-image: ghcr.io/plausible/community-edition:v2.1.4
+version: "3.2.2"
+image: ghcr.io/plausible/community-edition:v3.2.2
 port: 8000
+command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
 maintainer: vxero
 official: true
 website: https://plausible.io
@@ -21,10 +22,12 @@ links:
 
 volumes:
   - name: plausible-events
-    path: /var/lib/plausible/db
+    path: /var/lib/plausible
     label: "Analytics event data"
 
 env:
+  - key: TMPDIR
+    value: /var/lib/plausible/tmp
   - key: BASE_URL
     label: "Public URL"
     from: domain
@@ -56,15 +59,17 @@ services:
         generate: hex:32
 
   - name: clickhouse
-    image: clickhouse/clickhouse-server:24.3-alpine
+    image: clickhouse/clickhouse-server:24.12-alpine
     port: 8123
     volumes:
       - name: plausible-events-ch
         path: /var/lib/clickhouse
         label: "ClickHouse data"
     env:
-      - key: CLICKHOUSE_DB
-        value: plausible_events_db
+      # Without a user, the image only accepts connections from its own container.
+      # The port is never published, so only apps on this server can reach it.
+      - key: CLICKHOUSE_SKIP_USER_SETUP
+        value: "1"
 
 health:
   path: /api/health

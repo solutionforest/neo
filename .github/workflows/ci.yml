@@ -1,0 +1,85 @@
+# Tests for the CLI: unit tests, then init/deploy/proxy against a real Docker
+# server (the sandbox container).
+name: CI
+
+on:
+  pull_request:
+    paths-ignore: ["**.md", "site/**", "apps/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "site/**", "apps/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: go vet -composites=false ./cmd/... ./commands/... ./internal/...
+      - run: go test -race ./...
+      - run: docker build --tag neo-builder .
+      - run: docker run --rm --entrypoint go neo-builder test ./...
+
+  server:
+    name: server (${{ matrix.distro }}, ${{ matrix.user }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: ubuntu-24.04, user: root }
+          - { distro: ubuntu-24.04, user: deploy }
+          - { distro: debian-12, user: root }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: ./test/sandbox/e2e.sh
+        env:
+          E2E_DISTRO: ${{ matrix.distro }}
+          E2E_USER: ${{ matrix.user }}
+
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: make sandbox-distro DISTRO=ubuntu-24.04
+
+  templates:
+    name: template (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chatwoot, ghost, gitea, miniflux, n8n, plausible, umami, uptime-kuma, vaultwarden, wordpress]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: ./test/sandbox/e2e.sh TestE2ETemplates "$APP"
+        env:
+          APP: ${{ matrix.app }}

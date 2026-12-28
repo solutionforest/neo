@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/app"
+	"github.com/vxero/neo/internal/config"
 	"github.com/vxero/neo/internal/ui"
 )
 
@@ -47,8 +48,7 @@ func runInstall(appName string) error {
 	} else {
 		m, ok := registry.Get(appName)
 		if !ok {
-			ui.Error(fmt.Sprintf("Unknown app %q. Run 'neo install' to see available apps.", appName))
-			return nil
+			return fmt.Errorf("unknown app %q — run neo install to see the available apps", appName)
 		}
 		manifest = m
 	}
@@ -57,7 +57,7 @@ func runInstall(appName string) error {
 	dir := "./" + manifest.Name
 	if err := huh.NewInput().
 		Title("Folder to scaffold " + manifest.Title + " into").
-		Description("A docker-compose.yml, .neo.yml, and .env will be written here.").
+		Description("A Dockerfile, docker-compose.yml, .neo.yml and .env will be written here.").
 		Placeholder("./" + manifest.Name).
 		Value(&dir).
 		Run(); err != nil {
@@ -68,18 +68,49 @@ func runInstall(appName string) error {
 		dir = "./" + manifest.Name
 	}
 
-	// Refuse to clobber an existing project.
-	for _, f := range []string{"docker-compose.yml", ".neo.yml"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
-			ui.Error(fmt.Sprintf("%s already exists in %s — choose an empty folder.", f, dir))
-			return nil
-		}
-	}
-
 	// Domain (optional) + any ask-able env vars.
 	domain, userVars, err := collectConfig(manifest)
 	if err != nil {
 		return err
+	}
+
+	if err := scaffoldApp(manifest, dir, domain, userVars); err != nil {
+		return err
+	}
+
+	// Success + next steps.
+	card := ui.NewCard()
+	card.Add(ui.Green.Render("✓") + " " + manifest.Title + " scaffolded")
+	card.Blank()
+	card.AddKV("Folder", dir)
+	card.Add(ui.Faint.Render("  Dockerfile · docker-compose.yml · .neo.yml · .env"))
+	card.Blank()
+	card.Add("Next steps:")
+	card.Add("  cd " + dir)
+	if domain == "" {
+		card.Add("  # set your domain in .neo.yml and .env")
+	}
+	card.Add("  " + ui.Cyan.Render("neo deploy"))
+	card.Render()
+
+	if strings.TrimSpace(manifest.Notes) != "" {
+		fmt.Println()
+		fmt.Println("  " + ui.Bold.Render("Notes"))
+		for _, line := range strings.Split(strings.TrimRight(manifest.Notes, "\n"), "\n") {
+			fmt.Println("  " + ui.Faint.Render(line))
+		}
+	}
+	fmt.Println()
+	return nil
+}
+
+// scaffoldApp writes a project folder that neo deploy and neo dev can use.
+func scaffoldApp(manifest *app.Manifest, dir, domain string, userVars map[string]string) error {
+	files := []string{"Dockerfile", "docker-compose.yml", ".neo.yml", ".env"}
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return fmt.Errorf("%s already exists in %s — choose an empty folder", f, dir)
+		}
 	}
 
 	// Generate each bundled service's env (secrets), then resolve the app env.
@@ -105,49 +136,39 @@ func runInstall(appName string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(composeYAML(manifest, serviceEnvs)), 0o644); err != nil {
-		return fmt.Errorf("write docker-compose.yml: %w", err)
+	contents := map[string]string{
+		"Dockerfile":         dockerfileFor(manifest),
+		"docker-compose.yml": composeYAML(manifest, serviceEnvs),
+		".neo.yml":           neoYML(manifest, domain),
+		".env":               envFile(manifest, appEnv),
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(envFile(manifest, appEnv)), 0o600); err != nil {
-		return fmt.Errorf("write .env: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".neo.yml"), []byte(neoYML(manifest, domain)), 0o644); err != nil {
-		return fmt.Errorf("write .neo.yml: %w", err)
-	}
-
-	// Success + next steps.
-	card := ui.NewCard()
-	card.Add(ui.Green.Render("✓") + " " + manifest.Title + " scaffolded")
-	card.Blank()
-	card.AddKV("Folder", dir)
-	card.Add(ui.Faint.Render("  docker-compose.yml · .neo.yml · .env"))
-	card.Blank()
-	card.Add("Next steps:")
-	card.Add("  cd " + dir)
-	if domain == "" {
-		card.Add("  # set a domain in .neo.yml (or: neo domain " + manifest.Name + " --temp)")
-	}
-	card.Add("  " + ui.Cyan.Render("neo deploy"))
-	card.Render()
-
-	if strings.TrimSpace(manifest.Notes) != "" {
-		fmt.Println()
-		fmt.Println("  " + ui.Bold.Render("Notes"))
-		for _, line := range strings.Split(strings.TrimRight(manifest.Notes, "\n"), "\n") {
-			fmt.Println("  " + ui.Faint.Render(line))
+	for _, f := range files {
+		// Owner-only: the compose file and .env hold generated passwords.
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(contents[f]), 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", f, err)
 		}
 	}
-	fmt.Println()
 	return nil
 }
 
+func dockerfileFor(m *app.Manifest) string {
+	s := "# Change the version here to update " + m.Title + ", then run `neo deploy`.\nFROM " + m.Image + "\n"
+	if m.Port > 0 {
+		s += fmt.Sprintf("EXPOSE %d\n", m.Port)
+	}
+	return s
+}
+
 // resolveScaffoldEnv builds the app's environment for a scaffolded compose
-// project. Service references resolve to the compose service name (host) and
-// generated service secrets (passwords), not server-side container names.
+// project. Services are reached by container name, which is the same on the
+// server and in the generated compose file. Values built from the domain are
+// left out when there is none, so the app falls back to its own default.
 func resolveScaffoldEnv(m *app.Manifest, domain string, userVars map[string]string, serviceEnvs map[string]map[string]string) map[string]string {
 	env := make(map[string]string)
 	for _, e := range m.Env {
 		switch {
+		case strings.HasPrefix(e.From, "domain") && domain == "":
+			continue
 		case e.From == "domain":
 			env[e.Key] = "https://" + domain
 		case e.From == "domain_host":
@@ -155,9 +176,6 @@ func resolveScaffoldEnv(m *app.Manifest, domain string, userVars map[string]stri
 		case e.Generate != "":
 			v, _ := app.GenerateValue(e.Generate)
 			env[e.Key] = v
-		case e.FromService != "" && e.Template != "" && !strings.Contains(e.Template, "${"):
-			// A service hostname reference — use the compose service name.
-			env[e.Key] = e.FromService
 		case e.Template != "":
 			env[e.Key] = expandServiceVars(e.Template, serviceEnvs)
 		case e.Value != "":
@@ -178,11 +196,17 @@ func composeYAML(m *app.Manifest, serviceEnvs map[string]map[string]string) stri
 	vols := map[string]bool{}
 
 	fmt.Fprintf(&b, "# Generated by `neo install %s` — edit freely, then run `neo deploy`.\n", m.Name)
+	if len(serviceEnvs) > 0 {
+		b.WriteString("# Contains generated passwords — don't commit this file to a public repository.\n")
+	}
 	b.WriteString("services:\n")
 
 	// App service.
 	fmt.Fprintf(&b, "  %s:\n", m.Name)
-	fmt.Fprintf(&b, "    image: %s\n", m.Image)
+	b.WriteString("    build: .\n")
+	if m.Command != "" {
+		fmt.Fprintf(&b, "    command: %s\n", yamlQuote(m.Command))
+	}
 	b.WriteString("    restart: unless-stopped\n")
 	b.WriteString("    env_file:\n      - .env\n")
 	if m.Port > 0 {
@@ -206,7 +230,11 @@ func composeYAML(m *app.Manifest, serviceEnvs map[string]map[string]string) stri
 	for _, svc := range m.Services {
 		fmt.Fprintf(&b, "  %s:\n", svc.Name)
 		fmt.Fprintf(&b, "    image: %s\n", svc.Image)
+		fmt.Fprintf(&b, "    container_name: %s\n", config.SvcContainer(m.Name, svc.Name))
 		b.WriteString("    restart: unless-stopped\n")
+		if svc.Port > 0 {
+			fmt.Fprintf(&b, "    expose:\n      - \"%d\"\n", svc.Port)
+		}
 		if env := serviceEnvs[svc.Name]; len(env) > 0 {
 			b.WriteString("    environment:\n")
 			for _, k := range sortedKeys(env) {
@@ -259,18 +287,41 @@ func neoYML(m *app.Manifest, domain string) string {
 	if m.Port > 0 {
 		fmt.Fprintf(&b, "port: %d\n", m.Port)
 	}
+	if domain != "" {
+		b.WriteString("https: true\n")
+	}
+	if m.Command != "" {
+		fmt.Fprintf(&b, "command: %s\n", yamlQuote(m.Command))
+	}
 	fmt.Fprintf(&b, "compose_service: %s\n", m.Name)
-	if m.Health != nil && m.Health.Path != "" {
-		b.WriteString("\nhealth:\n")
-		fmt.Fprintf(&b, "  cmd: \"curl -f http://localhost:%d%s\"\n", m.Port, m.Health.Path)
-		if m.Health.Interval != "" {
-			fmt.Fprintf(&b, "  interval: %s\n", m.Health.Interval)
+	if len(m.Services) > 0 {
+		b.WriteString("\n# Databases from docker-compose.yml. Created once and kept across deploys.\nbundled_services:\n")
+		for _, svc := range m.Services {
+			fmt.Fprintf(&b, "  - %s\n", svc.Name)
 		}
-		if m.Health.Retries > 0 {
-			fmt.Fprintf(&b, "  retries: %d\n", m.Health.Retries)
+	}
+	if len(m.Volumes) > 0 {
+		b.WriteString("\nvolumes:\n")
+		for _, v := range m.Volumes {
+			// neo adds the app name in front of the volume name.
+			fmt.Fprintf(&b, "  %s: %s\n", strings.TrimPrefix(v.Name, m.Name+"-"), v.Path)
+		}
+		if len(m.Services) == 0 {
+			b.WriteString("\n# The app keeps its database in its own volume, so two copies must never run at once.\nstrategy: recreate\n")
+		}
+	}
+	if len(m.Workers) > 0 {
+		b.WriteString("\nworkers:\n")
+		for _, w := range m.Workers {
+			fmt.Fprintf(&b, "  %s:\n    command: %s\n", w.Name, yamlQuote(w.Command))
 		}
 	}
 	return b.String()
+}
+
+// yamlQuote writes a command as a single-quoted YAML string.
+func yamlQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 // yamlValue quotes a compose environment value when needed.

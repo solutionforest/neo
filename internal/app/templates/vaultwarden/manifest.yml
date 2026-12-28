@@ -2,8 +2,8 @@ name: vaultwarden
 title: "Vaultwarden"
 description: "Lightweight Bitwarden-compatible password manager"
 category: security
-version: "1.32"
-image: vaultwarden/server:1.32.5
+version: "1.38"
+image: vaultwarden/server:1.38.0
 port: 80
 maintainer: vxero
 official: true

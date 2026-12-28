@@ -260,11 +260,8 @@ func Save(exec *ssh.Executor, st *State) error {
 	// Ensure /etc/neo exists with restrictive permissions. Elevate with sudo
 	// when connected as a non-root (but sudo-capable) user, since /etc/neo is
 	// root-owned.
-	mkdir := "mkdir -p /etc/neo && chmod 700 /etc/neo"
-	if exec.User() != "root" {
-		mkdir = "sudo " + mkdir
-	}
-	exec.RunQuiet(mkdir) //nolint:errcheck
+	sudo := exec.SudoPrefix()
+	exec.RunQuiet(sudo + "mkdir -p /etc/neo && " + sudo + "chmod 700 /etc/neo") //nolint:errcheck
 
 	// WriteFileElevated stages the file in /tmp and sudo-moves it into place
 	// for non-root users; for root it writes directly. Plain WriteFile would
@@ -272,7 +269,24 @@ func Save(exec *ssh.Executor, st *State) error {
 	return exec.WriteFileElevated(RemotePath, data, 0600)
 }
 
-// Init creates a new initialized state on the remote server.
+// LoadOrInit returns the server's existing state, or creates an empty one when
+// the server has none. A state file that exists but can't be read is an error:
+// replacing it would lose the record of every app on the server.
+func LoadOrInit(exec *ssh.Executor, serverIP string) (*State, error) {
+	out, err := exec.Run(exec.SudoPrefix() + "test -e " + RemotePath + " && echo yes || echo no")
+	if err != nil {
+		return nil, fmt.Errorf("check for existing state: %w", err)
+	}
+	if out == "yes" {
+		return Load(exec)
+	}
+	if err := Init(exec, serverIP); err != nil {
+		return nil, err
+	}
+	return Load(exec)
+}
+
+// Init writes a new empty state to the remote server, replacing any existing one.
 func Init(exec *ssh.Executor, serverIP string) error {
 	st := NewState()
 	st.Initialized = true

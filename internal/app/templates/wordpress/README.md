@@ -4,7 +4,7 @@ The world's most popular content management system, powering over 40% of all web
 
 ## Quick Facts
 
-- **Image**: `wordpress:6.7-apache`
+- **Image**: `wordpress:7.2-apache`
 - **Port**: 80
 - **Services**: MySQL 8.0 (bundled)
 - **Min RAM**: 512MB

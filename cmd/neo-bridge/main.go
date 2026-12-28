@@ -92,18 +92,14 @@ type helloResult struct {
 	BridgeVersion   string `json:"bridgeVersion"`
 	CliCore         string `json:"cliCore"`
 	Platform        string `json:"platform"`
-	Activated       bool   `json:"activated"`
 }
 
 func hello() helloResult {
-	cfg, _ := config.Load()
-	activated := cfg != nil && cfg.LicenseKey != ""
 	return helloResult{
 		ProtocolVersion: protocolVersion,
 		BridgeVersion:   version,
 		CliCore:         version,
 		Platform:        runtime.GOOS + "/" + runtime.GOARCH,
-		Activated:       activated,
 	}
 }
 
@@ -381,7 +377,7 @@ func appLogs(server, app string) (*logsResult, error) {
 	}
 	defer exec.Close()
 	container := config.AppContainer(app)
-	cmd := fmt.Sprintf("docker logs --tail 500 %s 2>&1 | tail -c 80000", container)
+	cmd := fmt.Sprintf("docker logs --tail 500 %s 2>&1 | tail -c 80000", ssh.ShellQuote(container))
 	out, err := exec.Run(cmd)
 	if err != nil && out == "" {
 		return nil, err
@@ -502,7 +498,7 @@ func serverSSHKey(name string) (*sshKeyResult, error) {
 		cfg := &cryptossh.ClientConfig{
 			User:            user,
 			Auth:            []cryptossh.AuthMethod{cryptossh.PublicKeys(signer)},
-			HostKeyCallback: cryptossh.InsecureIgnoreHostKey(),
+			HostKeyCallback: ssh.KnownHostsCallback(),
 			Timeout:         6 * time.Second,
 		}
 		conn, err := cryptossh.Dial("tcp", addr, cfg)
@@ -551,7 +547,7 @@ func runInteractivePty(args []string) {
 
 	cmd := ""
 	if container != "" {
-		cmd = fmt.Sprintf("docker exec -it %s sh", config.AppContainer(container))
+		cmd = fmt.Sprintf("docker exec -it %s sh", ssh.ShellQuote(config.AppContainer(container)))
 	}
 	if err := exec.InteractiveShell(cols, rows, cmd); err != nil {
 		fmt.Fprintf(os.Stderr, "\r\nsession ended: %v\r\n", err)

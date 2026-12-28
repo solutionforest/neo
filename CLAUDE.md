@@ -19,7 +19,7 @@ make image-build # Runtime image → vxero/neo:latest
 
 ```
 module github.com/vxero/neo
-go 1.23
+go 1.26
 ```
 
 ## Key Dependencies and Their Quirks
@@ -47,6 +47,14 @@ Auth priority: ssh-agent → ~/.ssh/id_ed25519 → ~/.ssh/id_rsa → password (p
 - `HasKeyAuth()` — checks if any key-based auth is available
 - `Password` field on Executor — set before `Connect()` for password auth
 
+**Keep secrets off remote command lines.** Any local user on the server can read the process list, so
+never interpolate a password, env value or key into `Run(cmd)`. Send it on stdin with `StreamInput`
+(as `Docker.Run`, `Caddy.adminWrite` and `dbQueryScript` do), and use `MakeTempDir()` instead of a
+fixed path under `/tmp`.
+
+`internal/ssh/sshtest` is an in-process SSH server that runs commands in a real, contained shell with
+fake `docker`/`curl` binaries. Use it to test what a remote command does, not just its text.
+
 ### Remote Docker (`internal/remote/docker.go`)
 All Docker operations as SSH commands. Key methods:
 - `Pull`, `Run`, `Stop`, `Start`, `Restart`, `Remove`
@@ -58,7 +66,10 @@ All Docker operations as SSH commands. Key methods:
 - `CopyVolume` — for volume mounting
 
 ### Remote Caddy (`internal/remote/caddy.go`)
-Caddy Admin API calls via `curl` over SSH:
+Caddy Admin API calls via `curl` over SSH.
+
+**The admin API must stay unreachable from app containers.** Caddy shares the `neo` network with every app, so it listens on the Caddy container's own localhost and port 2019 is not published. `adminCurl` enters that network namespace with `nsenter`; always use it, never `curl localhost:2019`. Servers set up by 0.26 or older still listen on every interface until `neo init`, `neo caddy update`, `neo caddy reload` or `neo caddy dns` runs `LockAdmin()`. `neo deploy` only warns, because older Neo versions on a teammate's machine can't change routes once it is locked.
+
 - `StartContainer()` — launches neo-caddy with auto-SSL
 - `AddRoute(appID, domain, upstream)` — **replaces** the route with this `@id` (deletes first, then POSTs). Caddy keeps `@id` unique, so a plain POST over a live route either errors or leaves the stale route in front — that silently kept serving the old handler chain when `basic_auth` was added to an existing app.
 - `RemoveRoute(appID)` — removes route by ID
@@ -94,13 +105,16 @@ Remote server state at `/etc/neo/state.json` — read/written over SSH:
 
 ### App Registry (`internal/app/`)
 YAML manifests embedded in the binary via `//go:embed templates/*/manifest.yml`. `neo install`
-reads them to **scaffold a project folder** (docker-compose.yml + .neo.yml + .env with generated
-secrets) — it does not install anything on the server; `neo deploy` does that afterwards.
+reads them to **scaffold a project folder** (Dockerfile + docker-compose.yml + .neo.yml + .env with
+generated secrets) — it does not install anything on the server; `neo deploy` does that afterwards.
 Each template defines:
 - Image, port, volumes, env vars
 - Bundled services (postgres, mysql, redis, clickhouse)
 - Health check endpoint
 - Auto-generation specs for secrets (`generate: hex:64`)
+- Optional `command` and `workers`
+
+The scaffolded `.neo.yml` lists its databases under `bundled_services:` (`commands/bundled.go`). `neo deploy` creates each one once and never replaces it — unlike a sidecar, which is replaced on every deploy and would put two database processes on one volume.
 
 ### UI (`internal/ui/`)
 - **banner.go** — ASCII logo with ⚡ emoji
@@ -117,7 +131,7 @@ All neo-cms endpoints derive from a **single base URL** — the only hardcoded h
   `-ldflags "-X github.com/vxero/neo/internal/config.DefaultBaseURL=..."` (Makefile does this
   automatically when `VERSION` contains `-staging`), or at runtime with the `NEO_BASE` env var.
 - Derived (each also individually overridable by env): `APIBaseURL()` = `<base>/api` (`NEO_API_BASE_URL`),
-  license = `<base>/api/license` (`NEO_LICENSE_URL`), `InstallURL()` = `<base>/neo` (`NEO_INSTALL_URL`),
+  `InstallURL()` = `<base>/neo` (`NEO_INSTALL_URL`),
   `VersionURL()` = `<base>/api/neo/version.json` (`NEO_VERSION_URL`), `DownloadBaseURL()` =
   `<base>/api/download` (`NEO_DOWNLOAD_URL`).
 - External hosts (own env var, not derived): `AgentInstallURL()` (`NEO_AGENT_INSTALL_URL`,
@@ -510,35 +524,10 @@ When installing a template app that needs a service (e.g., Ghost → MySQL), if 
 - Docker network: `neo-dev-<app>` (created only when workers or sidecars exist)
 - Dev image: `neo-dev-<app>:latest`
 
-## Licensing (`internal/license/`)
+## No registration or license
 
-Free, but **required** — every user must activate a license key before using neo.
-There is no paid tier; all features are unlocked for any valid license.
-
-- **`neo activate [key]`** — top-level activation. No key → prompts for email and
-  registers a free license (`POST /register`). With a key → activates an existing key.
-- **`neo license`** — interactive license menu (`plus` is a hidden alias for back-compat).
-- **`neo license status`** — show current license state.
-- **`neo license deactivate`** — remove license from this machine.
-
-### Enforcement (hard-block)
-- `root.go` `PersistentPreRunE` blocks every command until the license is valid.
-- Exempt commands (run without a license): `activate`, `license`/`plus`, `help`,
-  `version`, `upgrade`, `completion`, and the bare `neo` dashboard (routes to activation).
-- `NEO_DEV_PLUS=true` (or build flag `DevLicenseBypass=true`) skips the gate for local dev.
-- First activation requires network; after that a 3-day offline cache grace applies.
-
-### No feature gates
-- Multi-server: unlimited. Backups: unlimited. Parallel image uploads: `MaxParallelUploads = 3` for all.
-- Device activations: unlimited per key (server-side `activation_limit = 0`).
-
-### License Validation
-- API: `https://neo.vxero.dev/api/license` (overridable via `NEO_LICENSE_URL` env var)
-- Endpoints: `/register` (new), `/activate`, `/validate`, `/deactivate`
-- Machine fingerprint: SHA-256 of `hostname-os-arch`
-- Offline cache: `~/.neo/license.json` with 3-day grace period (after first activation)
-- Config stores license key in `~/.neo/config.json` as `license_key`
-- Existing paid `plus`/`team` keys are grandfathered — they still validate.
+Neo is free and has no account, email or license key. `commands/activate.go` keeps `neo activate`
+and `neo license` as hidden no-ops so old setup scripts don't break. Don't add a gate in `root.go`.
 
 ## CrowdSec / Firewall (`commands/firewall.go`, `internal/remote/crowdsec.go`)
 
@@ -561,7 +550,7 @@ CrowdSec intrusion prevention via SSH:
   - **Environment-aware.** When `environments:` exist, sync resolves the environment (`--to`, or the only one, or a prompt), derives the app name the same way deploy does (`environmentAppName`, incl. the `-<env>` suffix), and writes into that environment block. Writing `domain:` at the root would produce a file `neo deploy` rejects outright ("root-level domain:/domains: is ignored when environments: are defined").
   - **Edits YAML in place** (`commands/yamledit.go`): the file is parsed to a `yaml.Node`, only the changed keys are replaced, then re-encoded with 2-space indent. Marshalling the `NeoConfig` struct back over the file used to destroy comments, key order and quoting (`CADDY_AUTO_HTTPS: on` → `"on"`). Blank lines between blocks are still lost — yaml.v3 does not model them.
   - Syncs `domain`, `port`, `https` only. Env vars, volumes and workers stay source-of-truth in `.neo.yml`. A `domains:` list is left alone (rewriting it from one state value would drop the other entries).
-- **`neo backup <app>`** / **`neo restore <app> <backup>`** — volume backup/restore (Neo+ feature)
+- **`neo backup <app>`** / **`neo restore <app> <backup>`** — volume backup/restore
 
 ## Platform-Specific Code
 
@@ -588,6 +577,9 @@ make sandbox-distro DISTRO=debian-12   # single distro
 make sandbox-list                      # show the distro matrix
 make sandbox-keep                      # keep containers alive after tests
 make sandbox-down                      # tear down all sandbox containers
+./test/sandbox/e2e.sh                  # init, deploy, proxy, backup (commands/e2e_test.go)
+E2E_USER=deploy ./test/sandbox/e2e.sh  # the same as a sudo user instead of root
+./test/sandbox/e2e.sh TestE2ETemplates ghost   # scaffold, deploy, back up and restore templates
 ```
 
 #### Distro Matrix
@@ -665,7 +657,6 @@ internal/
   bridge/                    # Vxero migration API (currently disabled)
   config/                    # Local config (~/.neo/config.json), cache, file locking
   laravel/                   # Laravel env:encrypt payload format (encrypt/decrypt, key parsing)
-  license/                   # Neo+ licensing (feature gates, API client, offline cache)
   remote/                    # Remote operations via SSH (docker.go, caddy.go, crowdsec.go)
   sandbox/                   # Docker sandbox test matrix and runner
   ssh/                       # SSH executor (central abstraction for all remote ops)
@@ -686,7 +677,7 @@ plans/                       # Planning documents (gitignored — local working 
 | `neo` (no args) | Interactive TUI dashboard |
 | `neo init <user@host>` | Initialize remote server |
 | `neo deploy [app]` | Deploy app/project to server |
-| `neo install [app]` | Scaffold a bundled app template into a folder (compose + .neo.yml + .env), then `neo deploy` |
+| `neo install [app]` | Scaffold a bundled app template into a folder (Dockerfile + compose + .neo.yml + .env), then `neo deploy` |
 | `neo list` | List apps on server |
 | `neo status` | Show app/service status |
 | `neo start/stop/restart <app>` | App lifecycle |
@@ -699,8 +690,8 @@ plans/                       # Planning documents (gitignored — local working 
 | `neo env key set/list/forget` | Manage saved env encryption keys (`~/.neo/keys.json`) |
 | `neo volumes <app>` | List app volumes |
 | `neo service create/list/info/link/unlink/remove` | Shared services (`info` shows connection details + password) |
-| `neo backup <app>` | Backup app data (Neo+) |
-| `neo restore <app> <backup>` | Restore from backup (Neo+) |
+| `neo backup <app>` | Backup app data |
+| `neo restore <app> <backup>` | Restore from backup |
 | `neo db <app> [shell]` | Interactive database browser |
 | `neo dev [down]` | Local development (compose or Dockerfile, with workers/sidecars) |
 | `neo sync [app] [--to env]` | Sync server state to .neo.yml (writes into the environment block) |
@@ -717,8 +708,6 @@ plans/                       # Planning documents (gitignored — local working 
 | `neo caddy update` | Pull the latest Caddy image and recreate the proxy |
 | `neo firewall install/status/block/unblock/list` | CrowdSec firewall |
 | `neo stealth` | Toggle stealth mode |
-| `neo activate [key]` | Activate neo (free) — by email or existing key |
-| `neo license status/deactivate` | License management (`plus` = hidden alias) |
 | `neo ask` | Interactive skill assistant |
 | `neo version` | Show version, check for updates |
 | `neo upgrade` | Self-update binary |

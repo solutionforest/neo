@@ -1,11 +1,11 @@
 FROM php:8.4-apache
 
-# Serve files under /neo/ path to match get.vxero.dev/neo/ URLs
+# Serve files under /neo/
 COPY . /var/www/html/neo/
 
-# Allow .htaccess overrides and directory index
+# Allow .htaccess overrides; no directory listings
 RUN echo '<Directory /var/www/html>\n\
-    Options Indexes FollowSymLinks\n\
+    Options FollowSymLinks\n\
     AllowOverride All\n\
     Require all granted\n\
 </Directory>' > /etc/apache2/conf-available/neo-site.conf \

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/config"
 	"github.com/vxero/neo/internal/remote"
+	"github.com/vxero/neo/internal/ssh"
 	"github.com/vxero/neo/internal/state"
 	"github.com/vxero/neo/internal/ui"
 )
@@ -120,7 +121,7 @@ func runVolumesMount(volumeName, hostPath string) error {
 	// Create target directory and copy data
 	spin = ui.NewSpinner("Copying data to host path...")
 	spin.Start()
-	exec.RunQuiet(fmt.Sprintf("mkdir -p %s", hostPath))
+	exec.RunQuiet("mkdir -p " + ssh.ShellQuote(hostPath))
 	if err := docker.CopyVolume(volumeName, hostPath); err != nil {
 		spin.Stop()
 		// Restart app even on failure

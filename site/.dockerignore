@@ -1,0 +1,3 @@
+# Keep deployment config out of the public web root.
+.*
+Dockerfile

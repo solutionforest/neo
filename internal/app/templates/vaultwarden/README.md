@@ -4,7 +4,7 @@ Lightweight, self-hosted Bitwarden-compatible password manager server.
 
 ## Quick Facts
 
-- **Image**: `vaultwarden/server:1.32.5`
+- **Image**: `vaultwarden/server:1.38.0`
 - **Port**: 80
 - **Services**: None (uses SQLite internally)
 - **Min RAM**: 256MB

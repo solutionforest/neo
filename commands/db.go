@@ -170,25 +170,28 @@ func runDbShell(appName string) error {
 		return fmt.Errorf("no database container found")
 	}
 
-	var remoteCmd string
-	switch db.Type {
-	case "mysql", "mariadb":
-		remoteCmd = fmt.Sprintf("docker exec -it -e MYSQL_PWD=%s %s mysql --user=%s --database=%s",
-			neossh.ShellQuote(db.Password),
-			neossh.ShellQuote(db.Container),
-			neossh.ShellQuote(db.User),
-			neossh.ShellQuote(db.Database),
-		)
-	case "postgres":
-		remoteCmd = fmt.Sprintf("docker exec -it -e PGPASSWORD=%s %s psql -U %s -d %s",
-			neossh.ShellQuote(db.Password),
-			neossh.ShellQuote(db.Container),
-			neossh.ShellQuote(db.User),
-			neossh.ShellQuote(db.Database),
-		)
-	default:
-		return fmt.Errorf("unsupported database type: %s", db.Type)
+	client, err := dbClientCommand(db)
+	if err != nil {
+		return err
 	}
+	// The session needs a terminal, so the password can't go over stdin. Put it
+	// in a private file instead of on the command line, where any user on the
+	// server could read it from the process list.
+	if strings.ContainsAny(db.Password, "\r\n") {
+		return fmt.Errorf("database password contains a line break — cannot open a shell")
+	}
+	envFile, err := sshExec.StreamInput(
+		`umask 077; f=$(mktemp) && cat > "$f" && echo "$f"`,
+		strings.NewReader(dbPasswordVar(db.Type)+"="+db.Password+"\n"),
+	)
+	if err != nil {
+		return fmt.Errorf("prepare database credentials: %w", err)
+	}
+	defer sshExec.RunQuiet("rm -f " + neossh.ShellQuote(envFile)) //nolint:errcheck
+
+	remoteCmd := fmt.Sprintf("%sdocker exec -it --env-file %s %s %s",
+		sshExec.SudoPrefix(),
+		neossh.ShellQuote(envFile), neossh.ShellQuote(db.Container), client)
 
 	sshPath, err := exec.LookPath("ssh")
 	if err != nil {
@@ -262,48 +265,57 @@ func dbDescribeQuery(dbType, tableName string) string {
 	if dbType == "postgres" {
 		return fmt.Sprintf(
 			"SELECT column_name, data_type, character_maximum_length AS max_len, is_nullable FROM information_schema.columns WHERE table_name = '%s' ORDER BY ordinal_position",
-			tableName,
+			strings.ReplaceAll(tableName, "'", "''"),
 		)
 	}
-	return "SHOW COLUMNS FROM " + tableName
+	return "SHOW COLUMNS FROM " + neossh.SafeSQLIdentifierMySQL(tableName)
 }
 
 func dbBrowseQuery(dbType, tableName string) string {
 	if dbType == "postgres" {
-		return fmt.Sprintf(`SELECT * FROM "%s" LIMIT 100`, tableName)
+		return "SELECT * FROM " + neossh.SafeSQLIdentifierPG(tableName) + " LIMIT 100"
 	}
-	return fmt.Sprintf("SELECT * FROM `%s` LIMIT 100", tableName)
+	return "SELECT * FROM " + neossh.SafeSQLIdentifierMySQL(tableName) + " LIMIT 100"
+}
+
+// dbPasswordVar is the variable each client reads its password from.
+func dbPasswordVar(dbType string) string {
+	if dbType == "postgres" {
+		return "PGPASSWORD"
+	}
+	return "MYSQL_PWD"
+}
+
+// dbClientCommand is the client invocation to run inside the DB container.
+func dbClientCommand(db *dbConn) (string, error) {
+	switch db.Type {
+	case "mysql", "mariadb":
+		return fmt.Sprintf("mysql --user=%s --database=%s", neossh.ShellQuote(db.User), neossh.ShellQuote(db.Database)), nil
+	case "postgres":
+		return fmt.Sprintf("psql -U %s -d %s", neossh.ShellQuote(db.User), neossh.ShellQuote(db.Database)), nil
+	}
+	return "", fmt.Errorf("unsupported database type: %s", db.Type)
+}
+
+// dbQueryScript is fed to `sh -s` on stdin, which keeps the password out of the
+// server's process list.
+func dbQueryScript(db *dbConn, client, sql string) string {
+	queryFlags := "--batch -e" // tab-separated, first row = column names
+	if db.Type == "postgres" {
+		queryFlags = "--csv -c" // CSV with header row
+	}
+	v := dbPasswordVar(db.Type)
+	return fmt.Sprintf("export %s=%s\ndocker exec -e %s %s %s %s %s 2>&1 </dev/null\n",
+		v, neossh.ShellQuote(db.Password), v, neossh.ShellQuote(db.Container), client, queryFlags, neossh.ShellQuote(sql))
 }
 
 // execRemoteQuery runs SQL via docker exec on the DB container and returns headers + rows.
 func execRemoteQuery(sshExec *neossh.Executor, db *dbConn, sql string) ([]string, []table.Row, error) {
-	var cmd string
-	switch db.Type {
-	case "mysql", "mariadb":
-		// --batch: tab-separated, first row = column names, no decoration
-		cmd = fmt.Sprintf(
-			"docker exec -e MYSQL_PWD=%s %s mysql --user=%s --database=%s --batch -e %s 2>&1",
-			neossh.ShellQuote(db.Password),
-			neossh.ShellQuote(db.Container),
-			neossh.ShellQuote(db.User),
-			neossh.ShellQuote(db.Database),
-			neossh.ShellQuote(sql),
-		)
-	case "postgres":
-		// --csv: CSV with header row
-		cmd = fmt.Sprintf(
-			"docker exec -e PGPASSWORD=%s %s psql -U %s -d %s --csv -c %s 2>&1",
-			neossh.ShellQuote(db.Password),
-			neossh.ShellQuote(db.Container),
-			neossh.ShellQuote(db.User),
-			neossh.ShellQuote(db.Database),
-			neossh.ShellQuote(sql),
-		)
-	default:
-		return nil, nil, fmt.Errorf("unsupported db type: %s", db.Type)
+	client, err := dbClientCommand(db)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	out, err := sshExec.Run(cmd)
+	out, err := sshExec.StreamInput("sh -s", strings.NewReader(dbQueryScript(db, client, sql)))
 	out = strings.TrimSpace(out)
 
 	// Surface human-readable error from command output

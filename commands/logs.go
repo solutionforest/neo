@@ -90,7 +90,8 @@ func streamLogsGrep(exec *neossh.Executor, containerName string, tail int, follo
 		followFlag = " -f"
 	}
 	cmd := fmt.Sprintf(
-		"docker logs --tail %d%s %s 2>&1 | grep --color=always %s",
+		"%sdocker logs --tail %d%s %s 2>&1 | grep --color=always %s",
+		exec.SudoPrefix(),
 		tail,
 		followFlag,
 		neossh.ShellQuote(containerName),

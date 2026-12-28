@@ -7,7 +7,7 @@
       "title": "Chatwoot",
       "description": "Open-source customer engagement platform",
       "category": "support",
-      "version": "3.14",
+      "version": "4.21",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -22,7 +22,7 @@
       "title": "Ghost",
       "description": "Professional publishing platform",
       "category": "blogging",
-      "version": "5.98",
+      "version": "6",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -37,7 +37,7 @@
       "title": "Gitea",
       "description": "Lightweight self-hosted Git service",
       "category": "developer-tools",
-      "version": "1.22",
+      "version": "28.5",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -52,7 +52,7 @@
       "title": "Miniflux",
       "description": "Minimalist and opinionated RSS feed reader",
       "category": "reading",
-      "version": "2.2",
+      "version": "2.3",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -66,7 +66,7 @@
       "title": "n8n",
       "description": "Workflow automation tool",
       "category": "automation",
-      "version": "1.72",
+      "version": "3.7",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -81,7 +81,7 @@
       "title": "Plausible Analytics",
       "description": "Privacy-friendly Google Analytics alternative",
       "category": "analytics",
-      "version": "2.1.4",
+      "version": "3.2.2",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -95,7 +95,7 @@
       "title": "Umami",
       "description": "Simple, fast, privacy-focused web analytics",
       "category": "analytics",
-      "version": "2.15",
+      "version": "3.5",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -109,7 +109,7 @@
       "title": "Uptime Kuma",
       "description": "Self-hosted monitoring tool",
       "category": "monitoring",
-      "version": "1.23",
+      "version": "2.5",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -124,7 +124,7 @@
       "title": "Vaultwarden",
       "description": "Lightweight Bitwarden-compatible password manager",
       "category": "security",
-      "version": "1.32",
+      "version": "1.38",
       "maintainer": "vxero",
       "official": true,
       "tags": [
@@ -139,7 +139,7 @@
       "title": "WordPress",
       "description": "The world's most popular CMS",
       "category": "cms",
-      "version": "6.7",
+      "version": "7.2",
       "maintainer": "vxero",
       "official": true,
       "tags": [

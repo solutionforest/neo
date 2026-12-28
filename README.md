@@ -25,6 +25,26 @@ Remote VPS (any provider)
           └── ... all on "neo" Docker network
 ```
 
+## Get started
+
+Free, with nothing to sign up for. You need a server you can reach over SSH (Ubuntu 24.04+,
+Debian, Fedora 39+, or CentOS/RHEL/Alma/Rocky 9+) and a project with a `Dockerfile`.
+
+```bash
+# 1. Install neo on your computer
+curl -fsSL https://neo.vxero.dev/neo | sh
+
+# 2. Set up your server (once per server)
+neo init root@your-server-ip
+
+# 3. Deploy, from your project folder
+neo deploy --domain app.example.com
+```
+
+`neo init` installs Docker and the Caddy web proxy, and is safe to run again if a step fails.
+After the first deploy, `neo deploy` on its own ships an update.
+Run `neo` for an interactive menu, or `neo help` for every command.
+
 ## Using Neo with AI Agents (Skills)
 
 Coding with Claude, Cursor, or another AI agent? Install the **Neo skills** so your
@@ -119,7 +139,7 @@ docker run --rm -it \
 ```
 
 Notes:
-- `make build` writes `bin/neo` using the `golang:1.24-alpine` Docker image.
+- `make build` writes `bin/neo` using the `golang:1.27-alpine` Docker image.
 - `make build-all` writes cross-platform binaries to `dist/` through the same Dockerized build flow.
 - `~/.ssh` is mounted read-only so the container can use your existing SSH keys.
 - `~/.neo` is mounted so configured servers persist between container runs.
@@ -151,7 +171,7 @@ Caveats before you build or run it:
 
 ### Build from source
 
-Prerequisites: **Rust** (via [rustup](https://rustup.rs)), **Node 18+**, and **Go 1.23+**.
+Prerequisites: **Rust** (via [rustup](https://rustup.rs)), **Node 18+**, and **Go 1.26+**.
 
 ```bash
 cd apps/desktop
@@ -210,14 +230,25 @@ $ neo
   ? Server name (leave empty to auto-detect)
   │ production
 
-  Initializing server...
+  Setting up root@159.65.100.42
 
+  [1/5] Checking the server
   ✓ Connected (Ubuntu 24.04 LTS, 4GB RAM, 2 CPU)
+
+  [2/5] Preparing the system
   ✓ System packages updated
-  ✓ Docker 27.1.1 installed
-  ✓ Docker network "neo" created
-  ✓ Caddy 2.9.1 running (ports 80, 443)
-  ✓ State initialized
+  ✓ Swap enabled (4 GB)
+
+  [3/5] Installing Docker
+  ✓ Docker 27.1.1 ready
+
+  [4/5] Starting the web proxy (Caddy)
+  ✓ Caddy 2.9.1 running
+  ✓ Port 80 is open
+  ✓ Port 443 is open
+
+  [5/5] Saving
+  ✓ Saved as "production" in ~/.neo/config.json
 ```
 
 First run detects no servers and drops you straight into setup — asks for SSH password if no keys are found, runs `apt update && upgrade`, then installs Docker and Caddy. After init completes, you land in the **interactive dashboard**.
@@ -276,7 +307,7 @@ Every time you run `neo`, you get a full TUI hub:
 #### App actions
 
 ```
-  plausible  ghcr.io/plausible/community-edition:v2.1.4
+  plausible  ghcr.io/plausible/community-edition:v3.2.2
   https://analytics.mysite.com
   Status: ● running
   └ postgres
@@ -293,7 +324,7 @@ Every time you run `neo`, you get a full TUI hub:
 
 ### 3. Scaffold an app template
 
-`neo install` doesn't touch a server — it **scaffolds a ready-to-deploy project** into a folder: a `docker-compose.yml` (the app image plus its bundled databases), a `.neo.yml`, and a `.env` with generated secrets. You then `neo deploy` it like any other project, and can edit the files first.
+`neo install` doesn't touch a server — it **scaffolds a ready-to-deploy project** into a folder: a `Dockerfile` naming the app version, a `docker-compose.yml` (the app plus its bundled databases), a `.neo.yml`, and a `.env` with generated secrets. You then `neo deploy` it like any other project, and can edit the files first.
 
 ```bash
 $ neo install plausible
@@ -310,7 +341,8 @@ $ neo install plausible
   │  ✓ Plausible Analytics scaffolded            │
   │                                              │
   │  Folder:  ./plausible                        │
-  │    docker-compose.yml · .neo.yml · .env      │
+  │    Dockerfile · docker-compose.yml           │
+  │    .neo.yml · .env                           │
   │                                              │
   │  Next steps:                                 │
   │    cd ./plausible                            │
@@ -361,11 +393,11 @@ Redeployments use **zero-downtime blue-green swaps** — the new container start
   ✓ Traffic switched to new version (myapp.example.com)
 ```
 
-If the new container fails the health check, it's automatically rolled back:
+If the new container fails the health check, it's automatically rolled back and `neo deploy` exits with a non-zero code, so CI notices:
 
 ```
-  ✗ New container failed health check — rolled back
-  → Old version still running. Debug with: neo logs my-app
+  → Rolled back — the previous version is still running.
+  the new container failed its health check
 ```
 
 No local Docker? No problem — neo uploads your source and builds on the server:
@@ -393,9 +425,9 @@ $ neo list
 
   NAME               DOMAIN                            STATUS       IMAGE
   ──────────────────────────────────────────────────────────────────────────────
-  ● plausible        analytics.mysite.com              running      ghcr.io/plausible/community-edition:v2.1.4
+  ● plausible        analytics.mysite.com              running      ghcr.io/plausible/community-edition:v3.2.2
   ● gitea            git.mysite.com                    running      gitea/gitea:1.22-rootless
-  ○ ghost            blog.mysite.com                   stopped      ghost:5-alpine
+  ○ ghost            blog.mysite.com                   stopped      ghost:6-alpine
 
   3 apps · 2 running · 1 stopped
 ```
@@ -564,6 +596,8 @@ $ neo backup plausible
   → scp root@159.65.100.42:/var/backups/neo/plausible-20260318-143200.tar.gz .
 ```
 
+The backup holds the volumes of the app and of the databases next to it. The app is stopped while the files are copied, so the copy is consistent.
+
 ### `neo restore`
 
 ```bash
@@ -575,6 +609,8 @@ $ neo restore plausible /var/backups/neo/plausible-20260318-143200.tar.gz
 
   ✓ plausible restored successfully
 ```
+
+Each volume in the backup replaces the current one completely. A damaged backup file is refused before anything is changed.
 
 ### `neo ssh`
 
@@ -645,9 +681,7 @@ $ neo ssh --server staging
 | `neo ssh` | SSH into current server |
 | `neo run <app> -- <cmd>` | Run a command inside an app container (`-w` worker, `-i` interactive) |
 | `neo tunnel <app>` | Forward a remote port to your machine |
-| **Licensing & Meta** | |
-| `neo activate [key]` | Activate neo (free, required before use) |
-| `neo license status/deactivate` | License management |
+| **Meta** | |
 | `neo ask` | Interactive skill assistant |
 | `neo version` | Show version, check for updates |
 | `neo upgrade` | Self-update the binary |
@@ -663,7 +697,7 @@ $ neo ssh --server staging
 
 ## Bundled App Templates
 
-10 production-ready templates. `neo install <app>` scaffolds each into a folder — a `docker-compose.yml` (app + bundled databases), a `.neo.yml`, and a `.env` with generated secrets — that you then ship with `neo deploy`:
+10 production-ready templates. `neo install <app>` scaffolds each into a folder — a `Dockerfile`, a `docker-compose.yml` (app + bundled databases), a `.neo.yml`, and a `.env` with generated secrets — that you then ship with `neo deploy`:
 
 | App | Category | Bundled Services |
 |-----|----------|-----------------|
@@ -680,6 +714,8 @@ $ neo ssh --server staging
 
 Each template auto-generates secrets into `.env`, wires the app to its bundled databases in `docker-compose.yml`, and sets a health check in `.neo.yml`. Edit any of it before you deploy.
 
+`neo deploy` starts the databases listed under `bundled_services:` in `.neo.yml` the first time and leaves them alone after that, so a redeploy never replaces a database. To update the app, change the version in `Dockerfile` and deploy again.
+
 ---
 
 ## How It Works
@@ -688,14 +724,14 @@ Neo is a **local CLI** — no daemon, no agent. Every operation runs over SSH:
 
 ```
 neo install ghost                # local — scaffold only
-  ↓ writes ./ghost/{docker-compose.yml, .neo.yml, .env}
+  ↓ writes ./ghost/{Dockerfile, docker-compose.yml, .neo.yml, .env}
 
 cd ghost && neo deploy
   ↓ (local — Charm TUI)
   build/pull image, read .neo.yml
   ↓ (SSH to remote server)
   docker run -d --name app-ghost --network neo ...
-  curl -X POST localhost:2019/config/... (Caddy route)
+  add the route through Caddy's admin API
   ↓ (local — Charm TUI)
   ✓ Ghost is live at https://blog.mysite.com
 ```
@@ -704,7 +740,7 @@ cd ghost && neo deploy
 
 - **SSH Executor**: Persistent connection, key-based auth (ssh-agent, ed25519, rsa)
 - **Docker**: All container management via `docker` CLI over SSH
-- **Caddy**: Reverse proxy with optional auto-SSL via Admin API (port 2019, localhost-only on server)
+- **Caddy**: Reverse proxy with optional auto-SSL via its admin API, which only listens inside the Caddy container — neither the internet nor your apps can reach it. Servers set up with Neo 0.26 or older need `neo caddy update` once
 - **Config**: `~/.neo/config.json` — multi-server local config
 - **State**: `/etc/neo/state.json` — per-server remote state
 
@@ -892,7 +928,6 @@ neo/
 │   ├── firewall.go / stealth.go # CrowdSec + discovery hiding
 │   ├── db.go / dev.go / sync.go # DB browser, local dev, state→yaml sync
 │   ├── key.go / tunnel.go       # SSH key auth, port forwarding
-│   ├── license.go               # Activation + license management
 │   ├── ssh_cmd.go               # Quick SSH
 │   ├── exec_unix.go             # syscall.Exec (unix)
 │   └── exec_windows.go          # os/exec fallback (windows)
@@ -904,7 +939,6 @@ neo/
 │   │   └── crowdsec.go          # CrowdSec firewall over SSH
 │   ├── config/config.go         # ~/.neo/config.json
 │   ├── state/state.go           # /etc/neo/state.json (remote)
-│   ├── license/                 # License API client, offline cache
 │   ├── sandbox/                 # Docker sandbox test matrix + runner
 │   ├── testinfra/               # DigitalOcean integration test infra
 │   ├── app/
@@ -934,7 +968,7 @@ neo/
 | `charmbracelet/huh` | v1.0.0 | Interactive prompts |
 | `charmbracelet/lipgloss` | v1.1.0 | Terminal styling |
 | `charmbracelet/x/term` | v0.2.1 | Terminal size/state helpers |
-| `golang.org/x/crypto/ssh` | v0.31.0 | SSH client |
+| `golang.org/x/crypto/ssh` | v0.56.0 | SSH client |
 | `gopkg.in/yaml.v3` | v3.0.1 | YAML parsing |
 
 ## License
@@ -945,14 +979,12 @@ self-host it, modify it for your own use, and contribute back — see
 [CONTRIBUTING.md](CONTRIBUTING.md). Security issues go through
 [private reporting](SECURITY.md), never a public issue.
 
-Neo is **free**, but activation is **required** — every user activates a license
-key before use (`neo activate`). There is no paid tier today; all features are
-unlocked for any valid license.
+Neo is **free**, with every feature included. There is nothing to register or
+activate: no account, no email, no license key.
 
 Under ELv2 you **may not**:
 
 - provide Neo to third parties as a hosted or managed service;
-- move, change, disable, or circumvent the license-key functionality;
 - remove or obscure the licensing, copyright, or other notices.
 
 > **Note:** "source-available" is not the same as "open source" (OSI). The code

@@ -113,7 +113,8 @@ func runExecStream(sshExec *ssh.Executor, containerName string, cmdArgs []string
 		quoted[i] = ssh.ShellQuote(a)
 	}
 
-	cmd := fmt.Sprintf("docker exec %s %s",
+	cmd := fmt.Sprintf("%sdocker exec %s %s",
+		sshExec.SudoPrefix(),
 		ssh.ShellQuote(containerName),
 		strings.Join(quoted, " "))
 
@@ -134,7 +135,7 @@ func runExecInteractive(srv *config.Server, containerName string, cmdArgs []stri
 	ui.ShowCursor()
 
 	// Build remote command with proper quoting
-	parts := []string{"docker", "exec", "-it", containerName}
+	parts := []string{"docker", "exec", "-it", ssh.ShellQuote(containerName)}
 	for _, a := range cmdArgs {
 		parts = append(parts, ssh.ShellQuote(a))
 	}

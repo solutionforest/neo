@@ -271,27 +271,54 @@ func (e *Executor) WriteFile(remotePath string, data []byte, mode os.FileMode) e
 		w.Close()
 	}()
 
-	return session.Run(fmt.Sprintf("scp -t %s", dir))
+	return session.Run("scp -t " + ShellQuote(dir))
 }
 
 // WriteFileElevated writes content to a remote path that requires elevated privileges
 // (e.g. /etc/neo/). For root SSH sessions it behaves like WriteFile. For non-root
-// sessions it stages the file in /tmp first, then sudo-moves it to the target so
-// the operation works without a new login session after usermod.
+// sessions the content is piped to a root shell, so the operation works without a
+// new login session after usermod.
 func (e *Executor) WriteFileElevated(remotePath string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(remotePath)
 	if e.User() == "root" {
 		e.RunQuiet("mkdir -p " + ShellQuote(dir)) //nolint:errcheck
 		return e.WriteFile(remotePath, data, mode)
 	}
-	tmp := fmt.Sprintf("/tmp/.neo_%d", time.Now().UnixNano())
-	if err := e.WriteFile(tmp, data, mode); err != nil {
-		return err
+	_, err := e.StreamInput("sudo sh -c "+ShellQuote(elevatedWriteScript(remotePath, mode)), bytes.NewReader(data))
+	return err
+}
+
+// elevatedWriteScript writes stdin to path through a temp file in the same
+// directory, so the content is never in /tmp or on a command line and readers
+// never see a half-written file.
+func elevatedWriteScript(path string, mode os.FileMode) string {
+	dir := ShellQuote(filepath.Dir(path))
+	return fmt.Sprintf(
+		`mkdir -p %s && umask 077 && f=$(mktemp %s/.neo.XXXXXXXXXX) || exit 1; `+
+			`cat > "$f" && chmod %04o "$f" && mv -f "$f" %s || { rm -f "$f"; exit 1; }`,
+		dir, dir, mode, ShellQuote(path),
+	)
+}
+
+// SudoPrefix is "sudo " when connected as a non-root user, and empty for root.
+// It elevates one command only, so repeat it after every && or ;.
+func (e *Executor) SudoPrefix() string {
+	if e.User() == "root" {
+		return ""
 	}
-	return e.RunQuiet(fmt.Sprintf(
-		"sudo mkdir -p %s && sudo mv %s %s && sudo chmod %04o %s",
-		ShellQuote(dir), ShellQuote(tmp), ShellQuote(remotePath), mode, ShellQuote(remotePath),
-	))
+	return "sudo "
+}
+
+// MakeTempDir creates a private (0700) directory with an unpredictable name on
+// the server. Use it instead of a fixed path under /tmp: any local user on the
+// server can create a predictable path first and then read or swap what neo puts
+// there. The caller removes it.
+func (e *Executor) MakeTempDir() (string, error) {
+	dir, err := e.Run("mktemp -d /tmp/neo.XXXXXXXXXX")
+	if err != nil {
+		return "", fmt.Errorf("create temp dir: %w", err)
+	}
+	return dir, nil
 }
 
 // ReadFile reads a file from the remote server.
@@ -364,7 +391,7 @@ func (e *Executor) UploadReader(r io.Reader, size int64, remotePath string, mode
 		w.Close()
 	}()
 
-	if err := session.Run(fmt.Sprintf("scp -t %s", dir)); err != nil {
+	if err := session.Run("scp -t " + ShellQuote(dir)); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%s", msg)
 		}
@@ -535,6 +562,10 @@ func loadKey(path string) (ssh.AuthMethod, error) {
 	}
 	return ssh.PublicKeys(signer), nil
 }
+
+// KnownHostsCallback verifies host keys against ~/.ssh/known_hosts and rejects
+// unknown hosts without prompting.
+func KnownHostsCallback() ssh.HostKeyCallback { return hostKeyCallback(true) }
 
 // hostKeyCallback returns a callback that verifies host keys against known_hosts.
 // For unknown hosts, displays the fingerprint and asks for confirmation before accepting.

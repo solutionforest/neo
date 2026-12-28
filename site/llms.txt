@@ -13,7 +13,7 @@
 
 ## Prerequisites
 
-- neo installed locally: `curl -fsSL https://get.vxero.dev/neo/install.sh | sh`
+- neo installed locally: `curl -fsSL https://neo.vxero.dev/neo | sh`
 - Remote server running Ubuntu 24.04+ or Debian (any version)
 - SSH access to the server (key-based or password)
 - A Dockerfile in the project directory (for `neo deploy`)

@@ -4,7 +4,7 @@ Self-hosted monitoring tool with a beautiful status page and notification suppor
 
 ## Quick Facts
 
-- **Image**: `louislam/uptime-kuma:1`
+- **Image**: `louislam/uptime-kuma:2`
 - **Port**: 3001
 - **Services**: None (uses SQLite internally)
 - **Min RAM**: 256MB

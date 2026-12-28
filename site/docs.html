@@ -225,10 +225,10 @@
 
     <div class="codeblock">
         <div class="codeblock-header">Shell</div>
-        <pre>curl -fsSL https://get.vxero.dev/neo | sh</pre>
+        <pre>curl -fsSL https://neo.vxero.dev/neo | sh</pre>
     </div>
 
-    <p>Or download manually from the <a href="https://github.com/vxero/neo/releases">releases page</a>.</p>
+    <p>Or download manually from the <a href="https://github.com/solutionforest/neo/releases">releases page</a>.</p>
 
     <h3>Verify installation</h3>
     <div class="codeblock">
@@ -273,11 +273,6 @@ neo domain my-app --temp</pre>
             <pre>neo init ubuntu@1.2.3.4 -i ~/keys/server.pem</pre>
         </div>
         The key must be <strong>unencrypted</strong> (no passphrase) — if it has one, run <code>ssh-add ~/keys/server.pem</code> first, then <code>neo init</code> without <code>-i</code>. With no key available, Neo prompts for a password.
-    </div>
-
-    <div class="callout callout-info">
-        <strong>Activation (free, one-time)</strong>
-        The first time you run a command, Neo asks for your email and issues a free license key instantly, then continues. You can also run <code>neo activate</code> up front. One key works on unlimited servers and devices.
     </div>
 </section>
 
@@ -963,7 +958,7 @@ neo service remove mysql</pre>
 
     <div class="callout callout-warn">
         <strong>Important</strong>
-        <code>neo backup</code> creates volume-level tarballs — it stops the container, tars the volume, and restarts. This is not transaction-safe. For Docker databases, run <code>mysqldump</code> or <code>pg_dump</code> before backup for consistency.
+        <code>neo backup</code> stops the app and the databases deployed with it, copies their volumes into a tarball, and starts them again. It does not include shared services created with <code>neo service</code>; use <code>mysqldump</code> or <code>pg_dump</code> for those.
     </div>
 
     <h3>Recommended managed providers</h3>

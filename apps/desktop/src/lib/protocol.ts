@@ -9,7 +9,6 @@ export interface BridgeHello {
   bridgeVersion: string;
   cliCore: string;
   platform: string;
-  activated: boolean;
 }
 
 export interface ServerSummary {

@@ -1,19 +1,22 @@
 <?php
 // Vxero Neo Download Server
 // Usage:
-//   curl -fsSL http://your-nas/neo/download.php?type=install | sh
-//   curl -fsSL http://your-nas/neo/download.php?os=darwin&arch=arm64 -o neo
+//   curl -fsSL https://your-host/neo/download.php?type=install | sh
+//   curl -fsSL https://your-host/neo/download.php?os=darwin&arch=arm64 -o neo
+
+// Every text response is plain text, so request values can't be read as HTML.
+header('Content-Type: text/plain; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
 
 $type = $_GET['type'] ?? '';
-$os   = $_GET['os'] ?? '';
-$arch = $_GET['arch'] ?? '';
+$os   = is_string($_GET['os'] ?? null) ? $_GET['os'] : '';
+$arch = is_string($_GET['arch'] ?? null) ? $_GET['arch'] : '';
 
 $dir = __DIR__;
 
 // Serve the install script
 if ($type === 'install') {
     $script = file_get_contents($dir . '/install.sh');
-    header('Content-Type: text/plain');
     echo $script;
     exit;
 }
@@ -37,7 +40,7 @@ $valid = [
 $key = "$os-$arch";
 if (!isset($valid[$key])) {
     http_response_code(404);
-    echo "Unsupported platform: $key\n";
+    echo "Unsupported platform\n";
     echo "Available: " . implode(', ', array_keys($valid)) . "\n";
     exit;
 }

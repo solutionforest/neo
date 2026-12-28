@@ -4,9 +4,9 @@ Privacy-friendly, lightweight alternative to Google Analytics. No cookies, fully
 
 ## Quick Facts
 
-- **Image**: `ghcr.io/plausible/community-edition:v2.1.4`
+- **Image**: `ghcr.io/plausible/community-edition:v3.2.2`
 - **Port**: 8000
-- **Services**: PostgreSQL 16 + ClickHouse 24.3 (both bundled)
+- **Services**: PostgreSQL 17 + ClickHouse 24.3 (both bundled)
 - **Min RAM**: 2GB
 
 ## Post-Install

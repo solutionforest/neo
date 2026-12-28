@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/config"
-	"github.com/vxero/neo/internal/license"
 	"github.com/vxero/neo/internal/ssh"
 	"github.com/vxero/neo/internal/state"
 	"github.com/vxero/neo/internal/ui"
@@ -32,32 +31,6 @@ func NewRootCmd(version string) *cobra.Command {
 
 	root.PersistentFlags().StringVar(&serverFlag, "server", "", "target a specific server by name")
 	root.PersistentFlags().BoolVar(&debugFlag, "debug", false, "log SSH commands for diagnostics")
-
-	// Activation gate — every command except the activation/help commands
-	// requires a valid (free) license. Dev builds bypass via NEO_DEV_PLUS.
-	// When unactivated, launch the inline email→key flow, then continue.
-	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if isActivationExempt(cmd) || license.DevBypassEnabled() {
-			return nil
-		}
-		cfg, err := config.Load()
-		if err != nil {
-			return nil // let the command surface config errors itself
-		}
-		if license.IsActivated(cfg.LicenseKey) {
-			return nil
-		}
-		// Not activated — run the inline activation flow (prompts for email,
-		// registers a free key). Falls back to a clear error with no TTY.
-		if err := runActivate(nil); err != nil {
-			return err
-		}
-		cfg, _ = config.Load()
-		if !license.IsActivated(cfg.LicenseKey) {
-			return errNotActivated()
-		}
-		return nil
-	}
 
 	root.AddCommand(
 		newInitCmd(),
@@ -87,8 +60,8 @@ func NewRootCmd(version string) *cobra.Command {
 		newSyncCmd(),
 		newDeploysCmd(),
 		newDestroyCmd(),
-		newLicenseCmd(),
 		newActivateCmd(),
+		newLicenseCmd(),
 		newSSHCmd(),
 		newStealthCmd(),
 		newCaddyCmd(),
@@ -154,7 +127,6 @@ func printHelp() {
 		{
 			title: "Getting Started",
 			entries: []entry{
-				{"neo activate", "Activate neo (free — required before use)"},
 				{"neo", "Launch interactive dashboard"},
 				{"neo init <user@host>", "Initialize a remote server"},
 				{"neo config init", "Scaffold a new .neo.yml for this project"},
@@ -550,43 +522,6 @@ func saveState(exec *ssh.Executor, st *state.State) {
 		ui.Error(fmt.Sprintf("could not write server state: %s", err))
 		ui.Info("The change was applied on the server but /etc/neo/state.json is now stale. Re-run the command, or check disk space and permissions on the server.")
 	}
-}
-
-// activationExempt lists the top-level commands that run without a license.
-var activationExempt = map[string]bool{
-	"license":    true,
-	"plus":       true, // hidden alias of license
-	"activate":   true,
-	"help":       true,
-	"version":    true,
-	"upgrade":    true,
-	"completion": true,
-	"__complete": true,
-}
-
-// isActivationExempt reports whether cmd may run without a valid license.
-func isActivationExempt(cmd *cobra.Command) bool {
-	return activationExempt[topCommandName(cmd)]
-}
-
-// topCommandName returns the name of cmd's top-level ancestor (the direct child
-// of root), or the root's own name when cmd is the root.
-func topCommandName(cmd *cobra.Command) string {
-	for cmd.HasParent() && cmd.Parent().HasParent() {
-		cmd = cmd.Parent()
-	}
-	return cmd.Name()
-}
-
-// errNotActivated is returned when a gated command runs without a license.
-func errNotActivated() error {
-	fmt.Println()
-	ui.Error("neo needs to be activated before you can use this command")
-	fmt.Println()
-	fmt.Printf("  Run:  %s\n", ui.Bold.Render("neo activate"))
-	fmt.Printf("        %s\n", ui.Faint.Render("It's free — enter your email and you're set."))
-	fmt.Println()
-	return fmt.Errorf("not activated")
 }
 
 // exitErr prints an error and exits.

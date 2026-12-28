@@ -17,7 +17,7 @@ potentially every server a user has run `neo init` against. Specifically, Neo to
 | Asset | Where it lives |
 |---|---|
 | SSH credentials | ssh-agent, `~/.ssh/id_*`, or a password held in memory during `neo init` |
-| Server config and license key | `~/.neo/config.json` |
+| Server config | `~/.neo/config.json` |
 | Env encryption keys | `~/.neo/keys.json` (mode 0600, plain text) |
 | Every app's environment | `/etc/neo/state.json` on the server, root-only, includes decrypted secrets |
 | Reverse proxy config | Caddy admin API on the server, including basic-auth hashes and TLS material |
@@ -34,7 +34,6 @@ Things we treat as security reports, not ordinary bugs:
 - Host key verification that can be bypassed or silently downgraded
 - A deploy that can be induced to run attacker-controlled code on the server
 - Privilege escalation through Neo's `sudo` usage on the remote host
-- License validation bypass that also exposes another user's data
 
 ## Out of scope
 

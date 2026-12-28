@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/vxero/neo/internal/config"
@@ -77,6 +78,10 @@ func runCaddyReload(appFilter string) error {
 	caddy := remote.NewCaddy(exec)
 	if !caddy.IsRunning() {
 		return fmt.Errorf("neo-caddy is not running on %s — start it with 'neo caddy update'", srv.Name)
+	}
+
+	if err := lockCaddyAdmin(caddy); err != nil {
+		return err
 	}
 
 	names := make([]string, 0, len(st.Apps))
@@ -235,9 +240,35 @@ func runCaddyUpdate() error {
 	if err != nil {
 		return err
 	}
+	if err := caddy.WaitReady(20 * time.Second); err != nil {
+		return fmt.Errorf("Caddy restarted but is not answering: %w", err)
+	}
 
 	ui.Success(fmt.Sprintf("Caddy updated to %s and restarted", image))
+	return lockCaddyAdmin(caddy)
+}
+
+// lockCaddyAdmin closes the admin API to app containers on servers set up by an
+// older neo. An older neo can't change routes on the server afterwards.
+func lockCaddyAdmin(caddy *remote.Caddy) error {
+	exposed, err := caddy.AdminExposed()
+	if err != nil || !exposed {
+		return err
+	}
+	if err := caddy.LockAdmin(); err != nil {
+		return fmt.Errorf("lock Caddy admin API: %w", err)
+	}
+	ui.Success("Caddy admin API is no longer reachable from app containers")
+	ui.Info("Everyone who deploys to this server now needs this neo version or newer: neo upgrade")
 	return nil
+}
+
+// warnCaddyAdminExposed points to the fix when a server still needs it.
+func warnCaddyAdminExposed(caddy *remote.Caddy) {
+	if exposed, err := caddy.AdminExposed(); err == nil && exposed {
+		ui.Error("Security: app containers on this server can reach the Caddy admin API")
+		ui.Info("Fix it with: neo caddy update   (first run neo upgrade on every machine that deploys here)")
+	}
 }
 
 func newCaddyOnDemandCmd() *cobra.Command {
@@ -336,6 +367,12 @@ func runCaddyDNS(domain, providerName, tokenEnv, appName string) error {
 	spin.Stop()
 	if err != nil {
 		return fmt.Errorf("restart Caddy: %w", err)
+	}
+	if err := caddy.WaitReady(20 * time.Second); err != nil {
+		return fmt.Errorf("Caddy restarted but is not answering: %w", err)
+	}
+	if err := lockCaddyAdmin(caddy); err != nil {
+		return err
 	}
 
 	spin = ui.NewSpinner("Configuring ACME DNS-01 automation...")

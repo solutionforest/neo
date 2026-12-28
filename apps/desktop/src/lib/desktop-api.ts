@@ -98,7 +98,6 @@ export const fixtureApi: DesktopAPI = {
       bridgeVersion: "0.1.0-fixture",
       cliCore: "0.22.0",
       platform: "darwin/arm64",
-      activated: true,
     }),
   listServers: () => delay(SERVERS),
   getSnapshot: (server) => delay(SNAPSHOTS[server] ?? SNAPSHOTS.production),

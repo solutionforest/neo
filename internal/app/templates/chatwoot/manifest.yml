@@ -2,9 +2,13 @@ name: chatwoot
 title: "Chatwoot"
 description: "Open-source customer engagement platform"
 category: support
-version: "3.14"
-image: chatwoot/chatwoot:v3.14.0
+version: "4.21"
+image: chatwoot/chatwoot:v4.21.0
 port: 3000
+command: sh -c "bundle exec rails db:chatwoot_prepare && bundle exec rails s -p 3000 -b 0.0.0.0"
+workers:
+  - name: sidekiq
+    command: bundle exec sidekiq -C config/sidekiq.yml
 maintainer: vxero
 official: true
 website: https://www.chatwoot.com
@@ -25,6 +29,10 @@ volumes:
     label: "Chatwoot file storage"
 
 env:
+  - key: RAILS_ENV
+    value: production
+  - key: INSTALLATION_ENV
+    value: docker
   - key: FRONTEND_URL
     label: "Public URL"
     from: domain
@@ -46,7 +54,7 @@ env:
 
 services:
   - name: postgres
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17
     port: 5432
     volumes:
       - name: chatwoot-db

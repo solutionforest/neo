@@ -30,8 +30,8 @@ error text exact, since that's usually the part that identifies the bug.
 
 If we merge a fix for something you reported, we'll credit you as co-author on the commit.
 
-**Never paste real credentials into an issue.** Neo handles SSH keys, `.env` contents, database
-passwords and license keys — if any of those appear in the output you're about to share, replace
+**Never paste real credentials into an issue.** Neo handles SSH keys, `.env` contents, and database
+passwords — if any of those appear in the output you're about to share, replace
 them first. If a bug can only be demonstrated with real secrets, treat it as a security report
 (see [SECURITY.md](SECURITY.md)).
 
@@ -43,7 +43,7 @@ cheaper for both of us than a PR that doesn't fit the design.
 ### Building
 
 **Docker is the only supported build path.** Don't run `go build`, `go vet` or `go run`
-directly; the version stamping, license-bypass flags and cross-compilation all live in the
+directly; the version stamping and cross-compilation all live in the
 Makefile.
 
 ```bash
